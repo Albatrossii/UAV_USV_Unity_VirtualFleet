@@ -383,7 +383,8 @@ namespace UavUsv.PlatformTools
                         "dynamic-generation",
                         "object-pool",
                         "pose-batch",
-                        "mission-control"
+                        "mission-control",
+                        "single-device-status"
                     }
                 }
             });
@@ -973,8 +974,9 @@ namespace UavUsv.PlatformTools
 
         private static string ResolveAlgorithm(string scenarioId)
         {
-            return string.Equals(scenarioId, VirtualFleetAlgorithms.Escort, StringComparison.OrdinalIgnoreCase)
-                ? VirtualFleetAlgorithms.Escort
+            string normalized = (scenarioId ?? string.Empty).Trim().ToUpperInvariant();
+            return VirtualFleetAlgorithms.IsSupported(normalized)
+                ? normalized
                 : VirtualFleetAlgorithms.Capture;
         }
 
@@ -1022,11 +1024,7 @@ namespace UavUsv.PlatformTools
 
         private static VirtualFleetFormationType AutomaticFormation(string algorithmCode)
         {
-            return string.Equals(
-                algorithmCode,
-                VirtualFleetAlgorithms.Escort,
-                StringComparison.OrdinalIgnoreCase
-            )
+            return VirtualFleetAlgorithms.IsEscort(algorithmCode)
                 ? VirtualFleetFormationType.Escort
                 : VirtualFleetFormationType.Encirclement;
         }

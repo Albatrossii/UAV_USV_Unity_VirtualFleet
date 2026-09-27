@@ -232,8 +232,7 @@ namespace UavUsv
                 throw new ArgumentException("invalid_runtime_mode");
             if (config.runId <= 0)
                 throw new ArgumentException("invalid_run_id");
-            if (config.algorithmCode != "GB_SFLA_CS" &&
-                config.algorithmCode != "ESCORT_GUARD")
+            if (!VirtualFleetAlgorithms.IsSupported(config.algorithmCode))
                 throw new ArgumentException("invalid_algorithm");
             if (config.uavCount < 1 || config.uavCount > VirtualFleetManager.MaximumUavCount ||
                 config.usvCount < 1 || config.usvCount > VirtualFleetManager.MaximumUsvCount)

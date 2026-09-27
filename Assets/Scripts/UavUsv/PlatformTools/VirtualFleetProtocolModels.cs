@@ -53,12 +53,28 @@ namespace UavUsv.PlatformTools
     public static class VirtualFleetAlgorithms
     {
         public const string Capture = "GB_SFLA_CS";
+        public const string CaptureSingleDevice = "GB_SFLA_CS_SINGLE_DEVICE";
         public const string Escort = "ESCORT_GUARD";
+        public const string EscortSingleDevice = "ESCORT_GUARD_SINGLE_DEVICE";
 
         public static bool IsSupported(string algorithmCode)
         {
             return string.Equals(algorithmCode, Capture, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(algorithmCode, Escort, StringComparison.OrdinalIgnoreCase);
+                string.Equals(algorithmCode, CaptureSingleDevice, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(algorithmCode, Escort, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(algorithmCode, EscortSingleDevice, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsEscort(string algorithmCode)
+        {
+            return string.Equals(algorithmCode, Escort, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(algorithmCode, EscortSingleDevice, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsSingleDevice(string algorithmCode)
+        {
+            return string.Equals(algorithmCode, CaptureSingleDevice, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(algorithmCode, EscortSingleDevice, StringComparison.OrdinalIgnoreCase);
         }
     }
 
