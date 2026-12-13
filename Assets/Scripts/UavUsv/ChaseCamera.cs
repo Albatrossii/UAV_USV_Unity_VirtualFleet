@@ -1677,7 +1677,13 @@ namespace UavUsv
             );
         }
 
-        private void DrawAgentLabels()
+        internal void DrawProtectedTargetLabels()
+        {
+            EnsureGuiStyles();
+            DrawAgentLabels(protectedOnly: true);
+        }
+
+        private void DrawAgentLabels(bool protectedOnly = false)
         {
             float uiScale = RuntimeGuiScale();
             Camera camera = attachedCamera ? attachedCamera : GetComponent<Camera>();
@@ -1694,6 +1700,8 @@ namespace UavUsv
                 bool isUav = IsUavName(objectName);
                 bool isTarget = IsEnemyName(objectName);
                 bool isProtected = IsProtectedName(objectName);
+                if (protectedOnly && !isProtected)
+                    continue;
                 if (!showAgentLabels && !(showTargetLabels && (isTarget || isProtected)))
                     continue;
                 float fallbackHeight = isUav ? 2f : isTarget ? 4.2f : 4.6f;
@@ -1724,10 +1732,15 @@ namespace UavUsv
                 GUIStyle style = isTarget
                     ? targetLabelStyle
                     : isUav ? uavLabelStyle : usvLabelStyle;
-                float labelWidth = 108f * uiScale;
+                float labelWidth = (protectedOnly ? 155f : 108f) * uiScale;
                 float labelHeightPixels = 26f * uiScale;
                 float x = screen.x - labelWidth * .5f;
                 float y = Screen.height - screen.y - labelHeightPixels * .5f;
+                if (protectedOnly)
+                {
+                    x = Mathf.Clamp(x, 0f, Screen.width - labelWidth);
+                    y = Mathf.Max(0f, y - labelHeightPixels * .7f);
+                }
                 GUI.Box(new Rect(x, y, labelWidth, labelHeightPixels), label, style);
             }
         }
@@ -1866,7 +1879,7 @@ namespace UavUsv
             overviewDistance = 0f;
         }
 
-        private static bool IsProtectedName(string value)
+        internal static bool IsProtectedName(string value)
         {
             if (string.IsNullOrEmpty(value))
                 return false;

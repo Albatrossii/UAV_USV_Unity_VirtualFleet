@@ -5,8 +5,7 @@ using UnityEngine;
 namespace UavUsv.PlatformTools
 {
     /// <summary>
-    /// WebGL-only observation camera used by the Vue system overview.
-    /// It never writes to mission agents and does not change ChaseCamera source code.
+    /// WebGL camera for fleet observation and device inspection.
     /// </summary>
     public sealed class WebDeviceObserverCamera : MonoBehaviour
     {
@@ -19,6 +18,7 @@ namespace UavUsv.PlatformTools
         }
 
         private readonly List<Transform> sceneTargets = new List<Transform>();
+        private readonly List<Transform> overviewTargets = new List<Transform>();
         private readonly RaycastHit[] occlusionHits = new RaycastHit[16];
         private readonly Dictionary<Transform, LineRenderer> fleetTrails =
             new Dictionary<Transform, LineRenderer>();
@@ -62,6 +62,7 @@ namespace UavUsv.PlatformTools
         private const float TrailSampleSeconds = .2f;
         private const float TrailMinDistance = 1.25f;
         private const float TrailMaxJumpDistance = 4f;
+        private const float MinimumCameraHeight = 2.4f;
 
         public string CurrentDeviceCode { get; private set; } = string.Empty;
         public string CurrentModeName => ModeName(mode);
@@ -165,6 +166,13 @@ namespace UavUsv.PlatformTools
             RefreshTrailVisibility();
         }
 
+        private void OnGUI()
+        {
+            if (Event.current.type == EventType.Repaint && mode != ObservationMode.None &&
+                chaseCamera && chaseCamera.showTargetLabels)
+                chaseCamera.DrawProtectedTargetLabels();
+        }
+
         public void SetLighthouse()
         {
             RefreshSceneTargets(true);
@@ -262,7 +270,7 @@ namespace UavUsv.PlatformTools
 
             if (mode == ObservationMode.Device && selectedSubject)
                 desiredPosition = ResolveDeviceOcclusion(focusPoint, desiredPosition);
-            desiredPosition.y = Mathf.Max(desiredPosition.y, 2.4f);
+            desiredPosition.y = Mathf.Max(desiredPosition.y, MinimumCameraHeight);
             Quaternion desiredRotation = Quaternion.LookRotation(
                 focusPoint - desiredPosition,
                 Vector3.up
@@ -326,8 +334,7 @@ namespace UavUsv.PlatformTools
                      Time.unscaledTime - lastInteractionAt >= 2.5f)
             {
                 // Manual inspection is temporary. Smoothly hand control back
-                // to mission framing so a later threat manoeuvre cannot leave
-                // active craft outside the WebGL viewport.
+                // to automatic framing as the formation moves.
                 ResetCameraInteraction();
                 return;
             }
@@ -465,44 +472,24 @@ namespace UavUsv.PlatformTools
         {
             Vector3 forward = DeviceForward(selectedSubject);
             Vector3 subject = selectedSubject.position;
-            GetVisualMetrics(
-                selectedSubject,
-                out float visualRadius,
-                out float visualTop,
-                out float visualCenterHeight
-            );
+            Vector3 side = Vector3.Cross(Vector3.up, forward);
+            Bounds bounds = VisibleBounds(selectedSubject);
+            float radius = Mathf.Max(bounds.extents.x, bounds.extents.z);
+            float top = Mathf.Max(0f, bounds.max.y - subject.y);
+            focus = bounds.center;
             if (IsUav(selectedSubject))
             {
-                float height = Mathf.Clamp(
-                    Mathf.Max(visualTop + 5f, 6f),
-                    6f,
-                    14f
-                );
-                float back = Mathf.Clamp(
-                    Mathf.Max(visualRadius * 3.2f, 8f),
-                    8f,
-                    14f
-                );
-                position = subject - forward * back + Vector3.up * height;
-                focus = subject +
-                    forward * Mathf.Max(2f, visualRadius * 1.5f) +
-                    Vector3.up * Mathf.Max(.8f, visualCenterHeight);
+                float back = Mathf.Max(4.8f, radius * 3.4f);
+                float height = Mathf.Max(3f, top + 2.2f);
+                position = focus - forward * back + side * (back * .35f) + Vector3.up * height;
                 desiredFieldOfView = 45f;
                 return;
             }
 
-            float distance = Mathf.Clamp(
-                Mathf.Max(6f, visualRadius * 4f),
-                6f,
-                10f
-            );
-            float heightUsv = Mathf.Clamp(
-                Mathf.Max(visualTop + 5f, 6f),
-                6f,
-                10f
-            );
-            focus = subject + Vector3.up * Mathf.Max(.35f, visualCenterHeight);
-            position = focus - forward * distance + Vector3.up * heightUsv;
+            float distance = Mathf.Max(4.8f, radius * 4f);
+            float heightUsv = Mathf.Max(2.8f, top + 1.5f);
+            focus -= forward * Mathf.Max(.35f, radius * .5f);
+            position = focus - forward * distance + side * (distance * .44f) + Vector3.up * heightUsv;
             desiredFieldOfView = 45f;
         }
 
@@ -546,47 +533,6 @@ namespace UavUsv.PlatformTools
                 (candidate == selectedSubject || candidate.IsChildOf(selectedSubject));
         }
 
-        private static void GetVisualMetrics(
-            Transform subject,
-            out float radius,
-            out float top,
-            out float centerHeight)
-        {
-            radius = 0f;
-            top = 0f;
-            centerHeight = 0f;
-            if (!subject)
-                return;
-
-            Renderer[] renderers = subject.GetComponentsInChildren<Renderer>(false);
-            Bounds bounds = default;
-            bool found = false;
-            for (int i = 0; i < renderers.Length; i++)
-            {
-                Renderer renderer = renderers[i];
-                if (!renderer || !renderer.enabled ||
-                    !renderer.gameObject.activeInHierarchy)
-                    continue;
-
-                if (!found)
-                {
-                    bounds = renderer.bounds;
-                    found = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(renderer.bounds);
-                }
-            }
-
-            if (!found)
-                return;
-
-            radius = Mathf.Max(bounds.extents.x, bounds.extents.z);
-            top = Mathf.Max(0f, bounds.max.y - subject.position.y);
-            centerHeight = Mathf.Max(0f, bounds.center.y - subject.position.y);
-        }
-
         private readonly Dictionary<Transform, Renderer[]> framingRenderers = new Dictionary<Transform, Renderer[]>();
         private readonly List<Vector3> framingPoints = new List<Vector3>();
 
@@ -611,15 +557,16 @@ namespace UavUsv.PlatformTools
 
         private void CalculateOverview(out Vector3 position, out Vector3 focus)
         {
-            // Fit every visible hull in camera coordinates, including altitude
-            // and perspective depth. No percentile exclusion or far-distance cap.
-            const float fov = 52f;
-            Quaternion rotation = Quaternion.Euler(60f, -35f, 0f);
+            // Fit the escort group to the current canvas using its full hull
+            // bounds, altitude and perspective depth.
+            const float fov = 48f;
+            Quaternion rotation = Quaternion.Euler(42f, -35f, 0f);
             Quaternion inverse = Quaternion.Inverse(rotation);
+            Vector3 cameraBack = rotation * Vector3.back;
             framingPoints.Clear();
             Vector3 minimum = Vector3.one * float.PositiveInfinity;
             Vector3 maximum = Vector3.one * float.NegativeInfinity;
-            foreach (Transform subject in sceneTargets)
+            foreach (Transform subject in OverviewTargets)
             {
                 if (!subject || !subject.gameObject.activeInHierarchy) continue;
                 Bounds bounds = VisibleBounds(subject);
@@ -641,14 +588,14 @@ namespace UavUsv.PlatformTools
 
             float tanY = Mathf.Tan(fov * Mathf.Deg2Rad * .5f);
             float tanX = tanY * Mathf.Max(.1f, observedCamera.aspect);
-            float required = 20f;
+            float required = Mathf.Max(12f, (MinimumCameraHeight - overviewFocus.y) / cameraBack.y);
             foreach (Vector3 point in framingPoints)
             {
                 Vector3 local = inverse * (point-overviewFocus);
                 // Use binary overloads: the params overload allocates an array
                 // for every corner of every vessel on every render frame.
-                required = Mathf.Max(required, Mathf.Abs(local.x)/(tanX*.88f)-local.z);
-                required = Mathf.Max(required, Mathf.Abs(local.y)/(tanY*.84f)-local.z);
+                required = Mathf.Max(required, Mathf.Abs(local.x)/(tanX*.90f)-local.z);
+                required = Mathf.Max(required, Mathf.Abs(local.y)/(tanY*.86f)-local.z);
                 required = Mathf.Max(required, observedCamera.nearClipPlane+1f-local.z);
             }
             // Expansion is a visibility constraint; contraction is damped.
@@ -659,7 +606,7 @@ namespace UavUsv.PlatformTools
                 overviewDistance = Mathf.Lerp(overviewDistance, required, 1f-Mathf.Exp(-1.4f*Time.unscaledDeltaTime));
             overviewFrameInitialized = true;
             focus = overviewFocus;
-            position = focus-rotation*Vector3.forward*overviewDistance;
+            position = focus + cameraBack * overviewDistance;
             desiredFieldOfView = fov;
         }
 
@@ -677,7 +624,7 @@ namespace UavUsv.PlatformTools
 
         public FramingReport GetFramingReport()
         {
-            var report = new FramingReport { controller = CurrentModeName, revision = "full-hull-20260909",
+            var report = new FramingReport { controller = CurrentModeName, revision = "fleet-overview-20261211",
                 minimumX = 1f, minimumY = 1f, maximumX = 0f, maximumY = 0f,
                 minimumDevicePixels = float.MaxValue };
             if (!observedCamera) return report;
@@ -685,7 +632,7 @@ namespace UavUsv.PlatformTools
             Vector3 cp = observedCamera.transform.position;
             report.cameraX=cp.x; report.cameraY=cp.y; report.cameraZ=cp.z;
             report.focusX=overviewFocus.x; report.focusY=overviewFocus.y; report.focusZ=overviewFocus.z;
-            foreach (Transform subject in sceneTargets)
+            foreach (Transform subject in mode == ObservationMode.Overview ? OverviewTargets : sceneTargets)
             {
                 if (!subject || !subject.gameObject.activeInHierarchy) continue;
                 report.deviceCount++;
@@ -769,6 +716,7 @@ namespace UavUsv.PlatformTools
                 return;
             nextSceneTargetRefreshAt = Time.unscaledTime + .10f;
             sceneTargets.Clear();
+            overviewTargets.Clear();
             if (framingRenderers.Count > 128) framingRenderers.Clear();
             if (!fleetManager)
                 fleetManager = FindObjectOfType<UavUsv.VirtualFleetManager>();
@@ -801,11 +749,25 @@ namespace UavUsv.PlatformTools
             AddFleetTargets(fleetManager.GetUavTransforms());
             AddFleetTargets(fleetManager.GetUsvTransforms());
             AddFleetTargets(fleetManager.GetTargetTransforms());
+            bool hasProtectedTarget = false;
+            foreach (Transform subject in sceneTargets)
+            {
+                if (!subject || !subject.gameObject.activeInHierarchy)
+                    continue;
+                bool isProtected = UavUsv.ChaseCamera.IsProtectedName(subject.name);
+                hasProtectedTarget |= isProtected;
+                if (isProtected || IsUav(subject) || IsUsv(subject))
+                    overviewTargets.Add(subject);
+            }
+            if (!hasProtectedTarget)
+                overviewTargets.Clear();
             if (TrajectoryRenderingEnabled)
                 SyncFleetTrails();
             else
                 DestroyFleetTrails();
         }
+
+        private List<Transform> OverviewTargets => overviewTargets.Count > 0 ? overviewTargets : sceneTargets;
 
         private void AddFleetTargets(Transform[] targets)
         {

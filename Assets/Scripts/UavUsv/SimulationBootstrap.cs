@@ -347,10 +347,9 @@ namespace UavUsv
             var water = new GameObject(
                 "ocean_plane",
                 typeof(MeshFilter),
-                typeof(MeshRenderer),
-                typeof(OceanSurface),
-                typeof(PlanarWaterReflection)
+                typeof(MeshRenderer)
             );
+            water.SetActive(false);
             water.layer = 4;
             // Match Gazebo waves pose z=0.015.
             water.transform.position = new Vector3(0f, .015f, 0f);
@@ -360,63 +359,16 @@ namespace UavUsv
             renderer.receiveShadows = false;
             renderer.reflectionProbeUsage =
                 UnityEngine.Rendering.ReflectionProbeUsage.Off;
-            OceanSurface ocean = water.GetComponent<OceanSurface>();
-            // Visual ocean is much larger than Gazebo's 1050 x 900 ops domain so
-            // chase / overview cameras never see a clipped water edge (sky gap).
-            ocean.width = 2800f;
-            ocean.length = 2600f;
-            ocean.resolution = 420;
+            OceanSurface ocean = water.AddComponent<OceanSurface>();
+            ocean.width = 1740f;
+            ocean.length = 1580f;
+            ocean.resolution = 256;
+            ocean.horizonExtent = 6500f;
             ocean.edgeIrregularity = 0f;
-            ocean.waveAmplitude = .12f;
+            ocean.waveAmplitude = .23f;
             ocean.windSpeed = 6.5f;
             ocean.windDirectionDegrees = 35f;
-
-            PlanarWaterReflection reflection =
-                water.GetComponent<PlanarWaterReflection>();
-            if (reflection)
-                Object.Destroy(reflection);
-
-            BuildHorizonOceanFill();
-        }
-
-        private static void BuildHorizonOceanFill()
-        {
-            GameObject fill = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            fill.name = "horizon_ocean_fill";
-            Object.Destroy(fill.GetComponent<Collider>());
-            fill.transform.position = new Vector3(0f, -.08f, 0f);
-            fill.transform.localScale = new Vector3(600f, 1f, 600f);
-            fill.layer = 4;
-
-            var shader = Resources.Load<Shader>("WindOcean") ??
-                         Shader.Find("UavUsv/WindOcean");
-            Material material;
-            if (shader)
-            {
-                material = new Material(shader)
-                {
-                    name = "Horizon Ocean Fill"
-                };
-                material.SetColor("_DeepColor", new Color(.05f, .12f, .16f, 1f));
-                material.SetColor("_ShallowColor", new Color(.13f, .21f, .23f, 1f));
-                material.SetFloat("_WaveAmplitude", 0f);
-            }
-            else
-            {
-                material = new Material(Shader.Find("Unlit/Color"))
-                {
-                    name = "Horizon Ocean Fill",
-                    color = new Color(.05f, .12f, .16f, 1f)
-                };
-            }
-
-            MeshRenderer fillRenderer = fill.GetComponent<MeshRenderer>();
-            fillRenderer.sharedMaterial = material;
-            fillRenderer.shadowCastingMode =
-                UnityEngine.Rendering.ShadowCastingMode.Off;
-            fillRenderer.receiveShadows = false;
-            fillRenderer.reflectionProbeUsage =
-                UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            water.SetActive(true);
         }
 
         private static Transform[] BuildIslandUavBase()
@@ -496,11 +448,12 @@ namespace UavUsv
         public static Transform BuildVirtualUsv(string name, Color idColor)
         {
             Transform root = new GameObject(name).transform;
-            root.localScale = Vector3.one;
-            Material hull = Mat(name + " aluminium hull", new Color(.84f, .87f, .88f), .36f, .56f);
-            Material lower = Mat(name + " lower hull", new Color(.055f, .075f, .09f), .22f, .5f);
-            Material deck = Mat(name + " deck", new Color(.16f, .18f, .19f), .1f, .4f);
-            Material cabin = Mat(name + " equipment bay", new Color(.9f, .91f, .88f), .08f, .34f);
+            Transform body = new GameObject("USV-M1500 visual").transform;
+            body.SetParent(root, false);
+            Material hull = Mat(name + " aluminium hull", new Color(.61f, .64f, .65f), .30f, .39f);
+            Material deck = Mat(name + " brushed cross beams", new Color(.39f, .43f, .45f), .30f, .35f);
+            Material cabin = Mat(name + " equipment bay", new Color(.73f, .75f, .75f), .16f, .41f);
+            Material gasket = Mat(name + " rubber seals", new Color(.09f, .12f, .13f), .04f, .28f);
             Material window = Mat(name + " camera glass", new Color(.025f, .25f, .38f), .16f, .9f);
             Material id = Mat(
                 name + " ID " + ColorUtility.ToHtmlStringRGB(idColor),
@@ -512,44 +465,32 @@ namespace UavUsv
             // Twin 1.5 m aluminium hull, overall width 1.1 m.
             foreach (float side in new[] { -.39f, .39f })
             {
-                SceneFactory.Primitive(
-                    "pontoon_lower",
-                    PrimitiveType.Cube,
-                    root,
-                    new Vector3(-.17f, .10f, side),
-                    new Vector3(1.16f, .20f, .30f),
-                    lower
-                );
-                SceneFactory.Cone(
-                    "pontoon_bow",
-                    root,
-                    new Vector3(.58f, .15f, side),
-                    .15f,
-                    .34f,
-                    hull,
-                    new Vector3(0f, 0f, -90f)
-                );
-                SceneFactory.Primitive(
-                    "pontoon_cap",
-                    PrimitiveType.Cube,
-                    root,
-                    new Vector3(-.12f, .19f, side),
-                    new Vector3(1.25f, .08f, .32f),
-                    hull
-                );
+                PrototypeBMeshes.Pontoon(body, side, hull);
+                PrototypeBMeshes.Housing("pontoon_access_hatch", body, cabin,
+                    new Vector3(-.305f, .217f, side), new Vector3(.29f, .043f, .218f));
+                PrototypeBMeshes.Rod("deck_grab_handle", body,
+                    new Vector3(.374f, .218f, side - .054f),
+                    new Vector3(.374f, .218f, side + .054f), .018f, gasket);
+                PrototypeBMeshes.Rod("stern_grab_handle", body,
+                    new Vector3(-.612f, .211f, side - .052f),
+                    new Vector3(-.612f, .211f, side + .052f), .018f, gasket);
             }
 
-            SceneFactory.Primitive("cross_deck", PrimitiveType.Cube, root, new Vector3(-.08f, .245f, 0f), new Vector3(1.12f, .07f, .92f), deck);
-            SceneFactory.Primitive("equipment_bay", PrimitiveType.Cube, root, new Vector3(-.12f, .37f, 0f), new Vector3(.58f, .20f, .43f), cabin);
-            SceneFactory.Primitive("equipment_lid", PrimitiveType.Cube, root, new Vector3(-.12f, .485f, 0f), new Vector3(.62f, .035f, .47f), id);
-            SceneFactory.Primitive("d435_camera", PrimitiveType.Cube, root, new Vector3(.19f, .40f, 0f), new Vector3(.045f, .05f, .15f), window);
-            SceneFactory.Primitive("jetson_enclosure", PrimitiveType.Cube, root, new Vector3(-.38f, .39f, 0f), new Vector3(.16f, .10f, .22f), deck);
-            SceneFactory.Primitive("rtk_antenna", PrimitiveType.Cylinder, root, new Vector3(-.34f, .54f, -.13f), new Vector3(.055f, .04f, .055f), deck);
-            SceneFactory.Primitive("mid360s", PrimitiveType.Cylinder, root, new Vector3(-.03f, .56f, .13f), new Vector3(.075f, .04f, .075f), id);
-
-            // Put the lower part of the 0.6 m envelope below the waterline.
-            for (int i = 0; i < root.childCount; i++)
-                root.GetChild(i).localPosition += Vector3.down * .08f;
+            PrototypeBMeshes.Housing("forward_cross_beam", body, deck,
+                new Vector3(.092f, .246f, 0f), new Vector3(.14f, .086f, .90f));
+            PrototypeBMeshes.Housing("aft_cross_beam", body, deck,
+                new Vector3(-.399f, .246f, 0f), new Vector3(.14f, .086f, .90f));
+            PrototypeBMeshes.Housing("equipment_bay", body, cabin,
+                new Vector3(-.105f, .368f, 0f), new Vector3(.498f, .182f, .791f));
+            PrototypeBMeshes.Housing("equipment_lid_seal", body, gasket,
+                new Vector3(-.105f, .454f, 0f), new Vector3(.349f, .027f, .607f));
+            PrototypeBMeshes.Housing("equipment_lid", body, hull,
+                new Vector3(-.105f, .472f, 0f), new Vector3(.321f, .035f, .573f));
+            SceneFactory.Primitive("d435_camera", PrimitiveType.Cube, body, new Vector3(.136f, .381f, 0f), new Vector3(.025f, .040f, .14f), window);
+            SceneFactory.Primitive("rtk_antenna", PrimitiveType.Cylinder, body, new Vector3(-.23f, .514f, -.19f), new Vector3(.029f, .023f, .029f), gasket);
+            SceneFactory.Primitive("mid360s", PrimitiveType.Cylinder, body, new Vector3(-.08f, .513f, .17f), new Vector3(.050f, .023f, .050f), gasket);
+            SceneFactory.Primitive("identification_mark", PrimitiveType.Cube, body, new Vector3(-.26f, .491f, .21f), new Vector3(.055f, .005f, .035f), id);
+            root.gameObject.AddComponent<PrototypeBWake>().Configure(body, 1.5f, 1.1f);
 
             ProductSpecification specification =
                 root.gameObject.AddComponent<ProductSpecification>();
@@ -672,11 +613,14 @@ namespace UavUsv
         {
             Transform root = new GameObject(name).transform;
             root.localScale = Vector3.one;
-            Material carbon = Mat(name + " carbon", new Color(.025f, .03f, .035f), .35f, .65f);
-            Material accent = Mat(name + " red", new Color(.88f, .08f, .02f), .1f, .48f);
+            Transform body = new GameObject("M3-F900 visual").transform;
+            body.SetParent(root, false);
+            Material carbon = Mat(name + " carbon", new Color(.17f, .19f, .20f), .13f, .42f);
+            Material cover = Mat(name + " graphite cover", new Color(.27f, .29f, .30f), .19f, .43f);
+            Material blades = Mat(name + " propellers", new Color(.23f, .25f, .26f), .1f, .33f);
+            Material accent = Mat(name + " arm markings", new Color(.67f, .55f, .31f), .1f, .46f);
             Material sensor = Mat(name + " sensor", new Color(.24f, .27f, .29f), .2f, .58f);
             Material glass = Mat(name + " camera glass", new Color(.03f, .22f, .32f), .18f, .9f);
-            var rotors = new List<Transform>();
 
             Vector3[] motorPositions =
             {
@@ -685,56 +629,53 @@ namespace UavUsv
                 new Vector3(.318f, .405f, .318f),
                 new Vector3(-.318f, .405f, -.318f)
             };
+            var rotors = new Transform[motorPositions.Length];
+            var rotorBlur = new MeshRenderer[motorPositions.Length];
 
-            SceneFactory.Primitive("sealed_carbon_body", PrimitiveType.Cube, root, new Vector3(0f, .325f, 0f), new Vector3(.43f, .16f, .32f), carbon);
-            SceneFactory.Primitive("top_cover", PrimitiveType.Cube, root, new Vector3(0f, .425f, 0f), new Vector3(.31f, .05f, .25f), accent);
-            SceneFactory.Primitive("jetson_orin_nano", PrimitiveType.Cube, root, new Vector3(-.07f, .235f, 0f), new Vector3(.14f, .055f, .11f), sensor);
-            SceneFactory.Primitive("san_60_m2", PrimitiveType.Cube, root, new Vector3(.105f, .225f, 0f), new Vector3(.075f, .07f, .075f), sensor);
-            SceneFactory.Primitive("d435", PrimitiveType.Cube, root, new Vector3(.225f, .285f, 0f), new Vector3(.025f, .045f, .09f), glass);
-            SceneFactory.Primitive("rtk_antenna", PrimitiveType.Cylinder, root, new Vector3(-.08f, .505f, 0f), new Vector3(.045f, .045f, .045f), sensor);
+            PrototypeBMeshes.Housing("sealed_carbon_body", body, carbon,
+                new Vector3(0f, .352f, 0f), new Vector3(.298f, .143f, .339f));
+            PrototypeBMeshes.Housing("top_cover", body, cover,
+                new Vector3(0f, .441f, -.005f), new Vector3(.249f, .087f, .261f));
+            PrototypeBMeshes.Housing("underslung_electronics", body, carbon,
+                new Vector3(0f, .268f, .008f), new Vector3(.187f, .067f, .243f));
+            SceneFactory.Primitive("d435", PrimitiveType.Cube, body, new Vector3(0f, .376f, .163f), new Vector3(.107f, .032f, .033f), glass);
+            PrototypeBMeshes.Rod("rtk_antenna", body, new Vector3(.018f, .473f, -.045f),
+                new Vector3(.018f, .55f, -.045f), .018f, sensor);
 
             for (int i = 0; i < motorPositions.Length; i++)
             {
                 Vector3 motor = motorPositions[i];
-                float armYaw = Mathf.Atan2(motor.x, motor.z) * Mathf.Rad2Deg;
+                Vector3 socket = new Vector3(motor.x * .36f, .367f, motor.z * .34f);
+                Vector3 elbow = new Vector3(motor.x * .62f, .378f, motor.z * .57f);
+                PrototypeBMeshes.Rod("arm_hinge_" + i, body, socket, elbow, .059f, cover);
+                PrototypeBMeshes.Rod("folding_arm_" + i, body, elbow, motor, .052f, carbon);
+                if (motor.z > 0f)
+                    SceneFactory.Primitive("arm_marking_" + i, PrimitiveType.Cube, body,
+                        Vector3.Lerp(elbow, motor, .42f) + Vector3.up * .022f,
+                        new Vector3(.030f, .005f, .022f), accent);
                 SceneFactory.Primitive(
-                    "folding_arm_" + i,
-                    PrimitiveType.Cube,
-                    root,
-                    Vector3.Lerp(new Vector3(0f, .37f, 0f), motor, .5f),
-                    new Vector3(.042f, .035f, .45f),
-                    carbon,
-                    new Vector3(0f, armYaw, 0f)
-                );
-                SceneFactory.Primitive(
-                    "motor_" + i,
-                    PrimitiveType.Cylinder,
-                    root,
-                    motor,
-                    new Vector3(.075f, .055f, .075f),
-                    i % 2 == 0 ? accent : carbon
+                    "motor_" + i, PrimitiveType.Cylinder, body, motor,
+                    new Vector3(.075f, .029f, .075f), cover
                 );
 
                 Transform rotor = new GameObject("propeller_" + i).transform;
-                rotor.SetParent(root, false);
-                rotor.localPosition = motor + Vector3.up * .042f;
-                SceneFactory.Primitive("blade_a", PrimitiveType.Cube, rotor, Vector3.zero, new Vector3(.56f, .009f, .024f), carbon);
-                SceneFactory.Primitive("blade_b", PrimitiveType.Cube, rotor, Vector3.zero, new Vector3(.024f, .009f, .56f), carbon);
-                rotors.Add(rotor);
-            }
+                rotor.SetParent(body, false);
+                rotor.localPosition = motor + Vector3.up * .036f;
+                rotor.localRotation = Quaternion.Euler(0f, 22f + 43f * i, 0f);
+                rotorBlur[i] = PrototypeBMeshes.Propeller(rotor, blades);
+                rotors[i] = rotor;
 
-            // Landing gear is entirely below the fuselage; its skids define
-            // y=0 so placement on a pad cannot leave the legs hanging through it.
-            foreach (float side in new[] { -.19f, .19f })
-            {
-                SceneFactory.Primitive("landing_leg_front", PrimitiveType.Cube, root, new Vector3(.13f, .145f, side), new Vector3(.025f, .27f, .025f), carbon, new Vector3(0f, 0f, -10f * Mathf.Sign(side)));
-                SceneFactory.Primitive("landing_leg_rear", PrimitiveType.Cube, root, new Vector3(-.13f, .145f, side), new Vector3(.025f, .27f, .025f), carbon, new Vector3(0f, 0f, 10f * Mathf.Sign(side)));
-                SceneFactory.Primitive("landing_skid", PrimitiveType.Cube, root, new Vector3(0f, .018f, side), new Vector3(.42f, .025f, .025f), carbon);
+                Vector3 strutTop = new Vector3(Mathf.Sign(motor.x) * .087f, .30f, Mathf.Sign(motor.z) * .088f);
+                Vector3 strutFoot = new Vector3(Mathf.Sign(motor.x) * .199f, .014f, Mathf.Sign(motor.z) * .188f);
+                PrototypeBMeshes.Rod("landing_strut_" + i, body, strutTop, strutFoot, .027f, cover);
+                SceneFactory.Primitive("landing_foot_" + i, PrimitiveType.Cylinder, body,
+                    strutFoot, new Vector3(.031f, .014f, .031f), carbon);
             }
 
             DroneVisual visual = root.gameObject.AddComponent<DroneVisual>();
-            visual.rotors = rotors.ToArray();
+            visual.rotors = rotors;
             visual.spinning = true;
+            visual.SetAttitudePivot(body, rotorBlur);
 
             ProductSpecification specification =
                 root.gameObject.AddComponent<ProductSpecification>();
