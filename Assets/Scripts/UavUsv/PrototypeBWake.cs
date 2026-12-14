@@ -54,7 +54,32 @@ namespace UavUsv
         private MeshRenderer meshRenderer;
         private Material material;
         private OceanSurface ocean;
+        private Transform bowVisual;
+        private BowFoam bowFoam;
 
+        // Camera framing can ignore the wave displacement without moving the rendered hull.
+        internal float VisualHeightOffset
+        {
+            get
+            {
+                Transform visual = hullVisual ? hullVisual : bowVisual;
+                return visual ? visual.position.y - transform.position.y : 0f;
+            }
+        }
+
+        public void SetBowVisual(Transform visual)
+        {
+            bowVisual = visual;
+            EnsureBowFoam();
+        }
+
+        private void EnsureBowFoam()
+        {
+            if (bowVisual && wakeObject && bowFoam == null)
+                bowFoam = new BowFoam(wakeObject.transform, ocean, hullLength, hullWidth);
+        }
+
+        // Dimensions are measured in displayed world units, including the model scale.
         public void Configure(Transform visual, float length, float width)
         {
             hullVisual = visual;
@@ -104,6 +129,9 @@ namespace UavUsv
 
         private void OnEnable()
         {
+            // A pooled boat may be configured while inactive, before Awake
+            // creates its world-space mesh. Newly created boats do the reverse.
+            EnsureBowFoam();
             ResetHistory();
         }
 
@@ -115,6 +143,12 @@ namespace UavUsv
             Vector3 position = transform.position;
             Vector3 stern = SternPosition();
             float waterTime = Time.time;
+            if (bowVisual && ocean)
+            {
+                Vector3 surface = position;
+                surface.y = ocean.SampleHeight(position, waterTime) + .013f;
+                bowVisual.position = surface;
+            }
             if (hullVisual && ocean)
             {
                 // Keep the visual hull on the rendered water while route coordinates stay on the fleet root.
@@ -143,6 +177,8 @@ namespace UavUsv
             float measuredSpeed = distance / deltaTime;
             filteredSpeed = Mathf.Lerp(filteredSpeed, measuredSpeed,
                 1f - Mathf.Exp(-8f * deltaTime));
+            if (bowVisual && bowFoam != null)
+                bowFoam.Update(position, transform.right, filteredSpeed, waterTime, deltaTime);
 
             float emissionThreshold = hullLength * .028f;
             float coast = Mathf.InverseLerp(emissionThreshold, hullLength * .24f,
@@ -179,7 +215,10 @@ namespace UavUsv
 
         private Vector3 SternPosition()
         {
-            Vector3 stern = transform.TransformPoint(new Vector3(-hullLength * .46f, 0f, 0f));
+            // Do not apply the model scale a second time to the stern offset.
+            Vector3 stern = hullVisual
+                ? transform.TransformPoint(new Vector3(-hullLength * .46f, 0f, 0f))
+                : transform.position - transform.right * (hullLength * .46f);
             stern.y = 0f;
             return stern;
         }
@@ -329,6 +368,7 @@ namespace UavUsv
 
         private void ResetHistory()
         {
+            bowFoam?.Clear();
             first = 0;
             count = 0;
             filteredSpeed = 0f;
@@ -337,7 +377,9 @@ namespace UavUsv
             nextSampleDistance = 0f;
             previousPosition = transform.position;
             previousStern = SternPosition();
-            positionInitialized = true;
+            // Replay models without a separate floating visual can be repositioned
+            // after factory placement or OnEnable. Sample their first displayed pose.
+            positionInitialized = hullVisual != null;
             if (meshRenderer) meshRenderer.enabled = false;
         }
 
@@ -348,6 +390,7 @@ namespace UavUsv
 
         private void OnDestroy()
         {
+            bowFoam?.Dispose();
             if (wakeObject) Destroy(wakeObject);
             if (mesh) Destroy(mesh);
             if (material) Destroy(material);

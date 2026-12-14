@@ -1677,10 +1677,13 @@ namespace UavUsv
             );
         }
 
-        internal void DrawProtectedTargetLabels()
+        private Rect protectedLabelRect;
+        internal Rect DrawProtectedTargetLabels()
         {
             EnsureGuiStyles();
+            protectedLabelRect = default;
             DrawAgentLabels(protectedOnly: true);
+            return protectedLabelRect;
         }
 
         private void DrawAgentLabels(bool protectedOnly = false)
@@ -1740,6 +1743,7 @@ namespace UavUsv
                 {
                     x = Mathf.Clamp(x, 0f, Screen.width - labelWidth);
                     y = Mathf.Max(0f, y - labelHeightPixels * .7f);
+                    protectedLabelRect = new Rect(x, y, labelWidth, labelHeightPixels);
                 }
                 GUI.Box(new Rect(x, y, labelWidth, labelHeightPixels), label, style);
             }

@@ -18,6 +18,7 @@ namespace UavUsv
         private const float UavMinimumSpacing = 1.35f;
         private const float UsvMinimumSpacing = 1.75f;
         private const int RandomPositionAttempts = 256;
+        internal const float ReplayHullLength = 16.5f;
 
         private readonly Transform[] uavPads;
         private readonly Vector3[] usvPositions;
@@ -88,6 +89,7 @@ namespace UavUsv
                     targetPosition,
                     RandomRotation()
                 );
+                ConfigureTargetWake(target, deviceCode);
                 targetSpawnPositions.Add(targetPosition);
                 return target;
             }
@@ -103,6 +105,26 @@ namespace UavUsv
             );
             usvSpawnPositions.Add(usvPosition);
             return usv;
+        }
+
+        private static void ConfigureTargetWake(Transform target, string deviceCode)
+        {
+            // The first target can be reused when regenerating or switching scenes.
+            var wake = target.GetComponent<PrototypeBWake>();
+            if (!string.Equals(deviceCode, "THREAT-001", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(deviceCode, "THREAT-002", StringComparison.OrdinalIgnoreCase))
+            {
+                if (wake) wake.enabled = false;
+                return;
+            }
+
+            if (!wake) wake = target.gameObject.AddComponent<PrototypeBWake>();
+            else wake.enabled = true;
+
+            // Dimensions in world space. Only the visual child rides the water.
+            Vector3 scale = target.lossyScale;
+            wake.Configure(null, ReplayHullLength * Mathf.Abs(scale.x), 5.8f * Mathf.Abs(scale.z));
+            wake.SetBowVisual(target.Find("Grey deck launch"));
         }
 
         private Transform ResolveMissionTarget(string deviceCode)

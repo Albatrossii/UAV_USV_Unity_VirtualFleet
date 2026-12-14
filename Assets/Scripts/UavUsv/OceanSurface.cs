@@ -19,6 +19,8 @@ namespace UavUsv
         private static readonly Vector2 FourthWaveDirection = new Vector2(Mathf.Cos(1.35f), Mathf.Sin(1.35f));
         private Mesh mesh;
         private Material oceanMaterial;
+        private Texture2D waveNoise;
+        private Texture2D waveSlopes;
         private Vector2 waveWind;
         private float waveSpeedScale;
 
@@ -65,9 +67,76 @@ namespace UavUsv
             if (shader)
             {
                 oceanMaterial = new Material(shader) { name = "Runtime Wind Ocean" };
+                waveNoise = CreateWaveNoise();
+                oceanMaterial.SetTexture("_WaveNoise", waveNoise);
+                waveSlopes = CreateWaveSlopes();
+                oceanMaterial.SetTexture("_WaveSlopes", waveSlopes);
                 GetComponent<MeshRenderer>().sharedMaterial = oceanMaterial;
                 ApplyWind();
             }
+        }
+
+        // Independent channels for swell, gusts and foam. Sampling the mip chain
+        // keeps the smallest features stable at grazing angles on WebGL.
+        private static Texture2D CreateWaveNoise()
+        {
+            const int size = 128;
+            var noise = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+            {
+                name = "Ocean noise",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear
+            };
+            var samples = new byte[size * size * 4];
+            new System.Random(28041).NextBytes(samples);
+            noise.SetPixelData(samples, 0);
+            noise.Apply(true, true);
+            return noise;
+        }
+
+        // A periodic patch of wind waves. Integer wave numbers meet at the
+        // seam. Bake height and both analytic derivatives once, then sample
+        // at different speeds and bearings, with hardware mip filtering.
+        private static Texture2D CreateWaveSlopes()
+        {
+            const int size = 256, count = 86;
+            var random = new System.Random(18371);
+            var sin = new float[size];
+            var field = new Vector3[size * size];
+            for (int i = 0; i < size; i++) sin[i] = Mathf.Sin(2f * Mathf.PI * i / size);
+            for (int i = 0; i < count; i++)
+            {
+                int x = random.Next(4, 26);
+                int y = random.Next(-x, x + 1);
+                int phase = random.Next(size);
+                float range = 1f / Mathf.Sqrt(x * x + y * y);
+                for (int row = 0; row < size; row++)
+                {
+                    int p = phase + row * y;
+                    int offset = row * size;
+                    for (int col = 0; col < size; col++, p += x)
+                    {
+                        float gradient = sin[(p + size / 4) & (size - 1)] * range;
+                        field[offset + col].x += gradient * x;
+                        field[offset + col].y += gradient * y;
+                        field[offset + col].z += sin[p & (size - 1)] * range * 10f;
+                    }
+                }
+            }
+            var pixels = new Color32[field.Length];
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                Vector3 v = field[i] * .024f;
+                pixels[i] = new Color(.5f + v.x, .5f + v.y, .5f + v.z, 1f);
+            }
+            var map = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+            {
+                name = "Wind wave slopes", wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear, anisoLevel = 4
+            };
+            map.SetPixels32(pixels);
+            map.Apply(true, true);
+            return map;
         }
 
         private float GridCoordinate(int index, int horizonRows, float span)
@@ -127,6 +196,8 @@ namespace UavUsv
         private void OnDestroy()
         {
             if (oceanMaterial) Destroy(oceanMaterial);
+            if (waveNoise) Destroy(waveNoise);
+            if (waveSlopes) Destroy(waveSlopes);
             if (mesh) Destroy(mesh);
         }
 

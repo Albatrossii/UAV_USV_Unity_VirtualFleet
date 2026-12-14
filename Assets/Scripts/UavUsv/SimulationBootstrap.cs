@@ -326,18 +326,28 @@ namespace UavUsv
                 RenderSettings.ambientGroundColor = new Color(.16f, .20f, .22f);
             }
 
-            // Direction matches Gazebo sun: direction -0.35 0.2 -0.92
+            bool fleetDaylight = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "UavUsvVirtualFleet";
+            if (fleetDaylight)
+            {
+                // A cool wrap from sky and water opens the dark arms without
+                // blowing out the silver deck or adding another light pass.
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor = new Color(.74f, .80f, .87f);
+                RenderSettings.ambientEquatorColor = new Color(.47f, .55f, .61f);
+                RenderSettings.ambientGroundColor = new Color(.25f, .32f, .37f);
+                RenderSettings.reflectionIntensity = .40f;
+            }
             Light sun = new GameObject("sun").AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.color = new Color(.96f, .94f, .88f);
-            sun.intensity = 1.15f;
+            sun.intensity = fleetDaylight ? 1.02f : 1.15f;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = .78f;
             sun.shadowBias = .035f;
             sun.shadowNormalBias = .25f;
             sun.renderMode = LightRenderMode.ForcePixel;
             sun.transform.rotation = Quaternion.LookRotation(
-                new Vector3(-.35f, -.92f, .20f).normalized
+                (fleetDaylight ? new Vector3(-.40f, -.79f, .46f) : new Vector3(-.35f, -.92f, .20f)).normalized
             );
             RenderSettings.sun = sun;
         }
@@ -450,9 +460,9 @@ namespace UavUsv
             Transform root = new GameObject(name).transform;
             Transform body = new GameObject("USV-M1500 visual").transform;
             body.SetParent(root, false);
-            Material hull = Mat(name + " aluminium hull", new Color(.61f, .64f, .65f), .30f, .39f);
-            Material deck = Mat(name + " brushed cross beams", new Color(.39f, .43f, .45f), .30f, .35f);
-            Material cabin = Mat(name + " equipment bay", new Color(.73f, .75f, .75f), .16f, .41f);
+            Material hull = Mat(name + " aluminium hull", new Color(.63f, .66f, .68f), .27f, .36f);
+            Material deck = Mat(name + " brushed cross beams", new Color(.39f, .44f, .47f), .28f, .35f);
+            Material cabin = Mat(name + " equipment bay", new Color(.70f, .72f, .73f), .19f, .36f);
             Material gasket = Mat(name + " rubber seals", new Color(.09f, .12f, .13f), .04f, .28f);
             Material window = Mat(name + " camera glass", new Color(.025f, .25f, .38f), .16f, .9f);
             Material id = Mat(
@@ -546,6 +556,13 @@ namespace UavUsv
         {
             Transform root = new GameObject("enemy_ship").transform;
             root.localScale = Vector3.one * UnspecifiedVesselScale;
+            // The fleet presentation has its own livery. Keep the original demo intact.
+            if (root.gameObject.scene.name == "UavUsvVirtualFleet")
+            {
+                GreyDeckBoat.Attach(root);
+                return root;
+            }
+
             Material hull = Mat(
                 "Enemy near-black hull",
                 new Color(.035f, .042f, .05f),
@@ -615,10 +632,10 @@ namespace UavUsv
             root.localScale = Vector3.one;
             Transform body = new GameObject("M3-F900 visual").transform;
             body.SetParent(root, false);
-            Material carbon = Mat(name + " carbon", new Color(.17f, .19f, .20f), .13f, .42f);
-            Material cover = Mat(name + " graphite cover", new Color(.27f, .29f, .30f), .19f, .43f);
-            Material blades = Mat(name + " propellers", new Color(.23f, .25f, .26f), .1f, .33f);
-            Material accent = Mat(name + " arm markings", new Color(.67f, .55f, .31f), .1f, .46f);
+            Material carbon = Mat(name + " carbon", new Color(.208f, .226f, .24f), .16f, .44f);
+            Material cover = Mat(name + " graphite cover", new Color(.32f, .345f, .36f), .20f, .46f);
+            Material blades = Mat(name + " propellers", new Color(.27f, .295f, .31f), .13f, .38f);
+            Material graphite = M3PositionLights.Graphite;
             Material sensor = Mat(name + " sensor", new Color(.24f, .27f, .29f), .2f, .58f);
             Material glass = Mat(name + " camera glass", new Color(.03f, .22f, .32f), .18f, .9f);
 
@@ -634,7 +651,7 @@ namespace UavUsv
 
             PrototypeBMeshes.Housing("sealed_carbon_body", body, carbon,
                 new Vector3(0f, .352f, 0f), new Vector3(.298f, .143f, .339f));
-            PrototypeBMeshes.Housing("top_cover", body, cover,
+            PrototypeBMeshes.Housing("top_cover", body, graphite,
                 new Vector3(0f, .441f, -.005f), new Vector3(.249f, .087f, .261f));
             PrototypeBMeshes.Housing("underslung_electronics", body, carbon,
                 new Vector3(0f, .268f, .008f), new Vector3(.187f, .067f, .243f));
@@ -642,17 +659,15 @@ namespace UavUsv
             PrototypeBMeshes.Rod("rtk_antenna", body, new Vector3(.018f, .473f, -.045f),
                 new Vector3(.018f, .55f, -.045f), .018f, sensor);
 
+            var lights = M3PositionLights.Begin();
             for (int i = 0; i < motorPositions.Length; i++)
             {
                 Vector3 motor = motorPositions[i];
                 Vector3 socket = new Vector3(motor.x * .36f, .367f, motor.z * .34f);
                 Vector3 elbow = new Vector3(motor.x * .62f, .378f, motor.z * .57f);
-                PrototypeBMeshes.Rod("arm_hinge_" + i, body, socket, elbow, .059f, cover);
-                PrototypeBMeshes.Rod("folding_arm_" + i, body, elbow, motor, .052f, carbon);
-                if (motor.z > 0f)
-                    SceneFactory.Primitive("arm_marking_" + i, PrimitiveType.Cube, body,
-                        Vector3.Lerp(elbow, motor, .42f) + Vector3.up * .022f,
-                        new Vector3(.030f, .005f, .022f), accent);
+                PrototypeBMeshes.Rod("arm_hinge_" + i, body, socket, elbow, .059f, graphite);
+                PrototypeBMeshes.Rod("folding_arm_" + i, body, elbow, motor, .052f, graphite);
+                lights?.AddArm(socket, elbow, motor);
                 SceneFactory.Primitive(
                     "motor_" + i, PrimitiveType.Cylinder, body, motor,
                     new Vector3(.075f, .029f, .075f), cover
@@ -672,6 +687,7 @@ namespace UavUsv
                     strutFoot, new Vector3(.031f, .014f, .031f), carbon);
             }
 
+            M3PositionLights.Attach(body, lights);
             DroneVisual visual = root.gameObject.AddComponent<DroneVisual>();
             visual.rotors = rotors;
             visual.spinning = true;

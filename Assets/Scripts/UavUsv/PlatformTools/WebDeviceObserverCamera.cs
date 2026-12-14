@@ -44,6 +44,26 @@ namespace UavUsv.PlatformTools
         private Vector3 overviewFocus;
         private float overviewDistance;
         private bool overviewFrameInitialized;
+        private readonly FleetReplayShot replayShot = new FleetReplayShot();
+        private readonly FleetOverviewFraming wideShot = new FleetOverviewFraming();
+        private readonly ReplayBoatLabels boatLabels = new ReplayBoatLabels();
+        private readonly List<Transform> wideTargets = new List<Transform>(9);
+        private readonly List<Transform> closeTargets = new List<Transform>(2);
+        private float LeftMargin
+        {
+            get
+            {
+                // The standard telemetry card occupies at most 320 CSS pixels.
+                // Leave space for the default expanded card without changing it.
+                float width = Mathf.Max(1, observedCamera.pixelWidth);
+                return Mathf.Clamp((Mathf.Min(320f, width * .42f) + 24f) / width, .16f, .46f);
+            }
+        }
+        private bool initialOverviewPending;
+        private float overviewReturnStart = float.NegativeInfinity;
+        private Vector3 overviewReturnPosition;
+        private Quaternion overviewReturnRotation;
+        private float overviewReturnFov;
 
         // Algorithm simulation intentionally ships without world-space
         // trajectories. Keeping this as a compile-time gate prevents mission
@@ -52,6 +72,8 @@ namespace UavUsv.PlatformTools
 
         private ObservationMode interactionMode = ObservationMode.None;
         private Vector3 interactionFocusOffset;
+        private Vector3 manualPivot;
+        private float manualFov;
         private float interactionYaw;
         private float interactionPitch;
         private float interactionDistance;
@@ -110,6 +132,9 @@ namespace UavUsv.PlatformTools
                 return false;
             }
 
+            replayShot.Cancel(false);
+            initialOverviewPending = false;
+            ResetCameraInteraction();
             selectedSubject = match;
             CurrentDeviceCode = CanonicalDeviceCode(match);
             mode = ObservationMode.Device;
@@ -157,11 +182,18 @@ namespace UavUsv.PlatformTools
 
         public void SetOverview()
         {
+            bool returning = replayShot.Active;
+            if (mode == ObservationMode.Overview && (!initialOverviewPending || returning))
+                replayShot.Cancel(true);
+            if (!initialOverviewPending && (mode == ObservationMode.Device || mode == ObservationMode.Lighthouse ||
+                                             interactionMode == ObservationMode.Overview))
+                StartOverviewReturn();
+            initialOverviewPending = false;
             selectedSubject = null;
             CurrentDeviceCode = string.Empty;
             mode = ObservationMode.Overview;
             ResetCameraInteraction();
-            overviewFrameInitialized = false;
+            if (!returning) overviewFrameInitialized = false;
             ActivateObserver();
             RefreshTrailVisibility();
         }
@@ -170,11 +202,23 @@ namespace UavUsv.PlatformTools
         {
             if (Event.current.type == EventType.Repaint && mode != ObservationMode.None &&
                 chaseCamera && chaseCamera.showTargetLabels)
-                chaseCamera.DrawProtectedTargetLabels();
+            {
+                Rect reserved = chaseCamera.DrawProtectedTargetLabels();
+                if (!fleetManager || !observedCamera) return;
+                boatLabels.Begin(reserved);
+                foreach (Transform subject in sceneTargets)
+                {
+                    if (subject && subject.gameObject.activeInHierarchy)
+                        boatLabels.Reserve(observedCamera, subject, LayoutBounds(subject));
+                }
+                boatLabels.Draw(fleetManager.Targets);
+                boatLabels.DrawDevices(fleetManager, mode == ObservationMode.Device ? selectedSubject : null);
+            }
         }
 
         public void SetLighthouse()
         {
+            replayShot.Cancel(false);
             RefreshSceneTargets(true);
             selectedSubject = null;
             CurrentDeviceCode = string.Empty;
@@ -185,6 +229,7 @@ namespace UavUsv.PlatformTools
 
         public void ReleaseToOriginalCamera()
         {
+            replayShot.Cancel(false);
             mode = ObservationMode.None;
             ResetCameraInteraction();
             selectedSubject = null;
@@ -196,6 +241,8 @@ namespace UavUsv.PlatformTools
 
         public void SetMissionState(string state)
         {
+            replayShot.OnMission(state, (initialOverviewPending || mode == ObservationMode.Overview)
+                && interactionMode == ObservationMode.None);
             trailRecordingEnabled = false;
             DestroyFleetTrails();
             RefreshTrailVisibility();
@@ -203,6 +250,14 @@ namespace UavUsv.PlatformTools
 
         public void ResetFleetTrails()
         {
+            replayShot.Reset();
+            wideShot.Reset();
+            wideTargets.Clear();
+            closeTargets.Clear();
+            initialOverviewPending = true;
+            overviewReturnStart = float.NegativeInfinity;
+            overviewFrameInitialized = false;
+            nextSceneTargetRefreshAt = 0f;
             foreach (KeyValuePair<Transform, List<Vector3>> pair in fleetTrailPoints)
                 pair.Value.Clear();
             initializedTrailTargets.Clear();
@@ -255,6 +310,7 @@ namespace UavUsv.PlatformTools
                 return;
 
             RefreshSceneTargets(false);
+            replayShot.Observe(fleetManager);
             UpdateFleetTrails();
             Vector3 desiredPosition;
             Vector3 focusPoint;
@@ -266,11 +322,15 @@ namespace UavUsv.PlatformTools
             else
                 CalculateOverview(out desiredPosition, out focusPoint);
 
+            if (mode == ObservationMode.Overview && interactionMode == ObservationMode.None)
+                replayShot.Compose(observedCamera.aspect, LeftMargin,
+                    ref desiredPosition, ref focusPoint, ref desiredFieldOfView);
             ApplyMouseCameraControl(ref desiredPosition, ref focusPoint);
 
             if (mode == ObservationMode.Device && selectedSubject)
                 desiredPosition = ResolveDeviceOcclusion(focusPoint, desiredPosition);
-            desiredPosition.y = Mathf.Max(desiredPosition.y, MinimumCameraHeight);
+            desiredPosition.y = Mathf.Max(desiredPosition.y,
+                mode == ObservationMode.Device ? .85f : MinimumCameraHeight);
             Quaternion desiredRotation = Quaternion.LookRotation(
                 focusPoint - desiredPosition,
                 Vector3.up
@@ -282,6 +342,14 @@ namespace UavUsv.PlatformTools
             {
                 // Overview already smooths its focus and distance together.
                 // A second positional/rotational lag would break the fitted frustum.
+                float elapsed = Time.unscaledTime - overviewReturnStart;
+                if (elapsed < .85f)
+                {
+                    float t = Mathf.SmoothStep(0f, 1f, elapsed / .85f);
+                    desiredPosition = Vector3.Lerp(overviewReturnPosition, desiredPosition, t);
+                    desiredRotation = Quaternion.Slerp(overviewReturnRotation, desiredRotation, t);
+                    desiredFieldOfView = Mathf.Lerp(overviewReturnFov, desiredFieldOfView, t);
+                }
                 transform.SetPositionAndRotation(desiredPosition, desiredRotation);
                 observedCamera.fieldOfView = desiredFieldOfView;
                 return;
@@ -293,6 +361,14 @@ namespace UavUsv.PlatformTools
                 desiredFieldOfView,
                 fovT
             );
+        }
+
+        private void StartOverviewReturn()
+        {
+            overviewReturnStart = Time.unscaledTime;
+            overviewReturnPosition = transform.position;
+            overviewReturnRotation = transform.rotation;
+            overviewReturnFov = observedCamera.fieldOfView;
         }
 
         private void ApplyMouseCameraControl(
@@ -318,6 +394,8 @@ namespace UavUsv.PlatformTools
             }
             if (reset)
             {
+                replayShot.Cancel(true);
+                if (interactionMode == ObservationMode.Overview) StartOverviewReturn();
                 ResetCameraInteraction();
                 return;
             }
@@ -329,12 +407,16 @@ namespace UavUsv.PlatformTools
                                          !Input.GetMouseButtonDown(0)) ||
                                         Mathf.Abs(scroll) > .001f;
             if (interactionRequested)
+            {
+                replayShot.Cancel(false);
                 lastInteractionAt = Time.unscaledTime;
+            }
             else if (interactionMode == mode &&
                      Time.unscaledTime - lastInteractionAt >= 2.5f)
             {
                 // Manual inspection is temporary. Smoothly hand control back
                 // to automatic framing as the formation moves.
+                if (mode == ObservationMode.Overview) StartOverviewReturn();
                 ResetCameraInteraction();
                 return;
             }
@@ -344,13 +426,20 @@ namespace UavUsv.PlatformTools
                     return;
                 InitializeCameraInteraction(desiredPosition, focusPoint);
             }
+            // The seven-to-nine subject fit can change behind the manual
+            // orbit. Resume it only after the user releases camera control.
+            if (mode == ObservationMode.Overview)
+            {
+                focusPoint = manualPivot;
+                desiredFieldOfView = manualFov;
+            }
 
             if (Input.GetMouseButton(1))
             {
                 interactionYaw += Input.GetAxis("Mouse X") * 2.2f;
                 interactionPitch = Mathf.Clamp(
                     interactionPitch - Input.GetAxis("Mouse Y") * 1.8f,
-                    18f,
+                    mode == ObservationMode.Device ? 5f : 18f,
                     82f
                 );
             }
@@ -423,12 +512,14 @@ namespace UavUsv.PlatformTools
 
         private void InitializeCameraInteraction(Vector3 position, Vector3 focus)
         {
+            manualPivot = focus;
+            manualFov = desiredFieldOfView;
             Vector3 offset = position - focus;
             interactionDistance = Mathf.Max(1f, offset.magnitude);
             Quaternion look = Quaternion.LookRotation(focus - position, Vector3.up);
             interactionYaw = look.eulerAngles.y;
             interactionPitch = NormalizeSignedAngle(look.eulerAngles.x);
-            interactionPitch = Mathf.Clamp(interactionPitch, 18f, 82f);
+            interactionPitch = Mathf.Clamp(interactionPitch, mode == ObservationMode.Device ? 5f : 18f, 82f);
             interactionFocusOffset = Vector3.zero;
             interactionMode = mode;
         }
@@ -470,27 +561,23 @@ namespace UavUsv.PlatformTools
 
         private void CalculateDeviceView(out Vector3 position, out Vector3 focus)
         {
+            // The rotor bounds and the projected beam of a turning catamaran
+            // change each frame. Orbit the stable root, not those extents.
             Vector3 forward = DeviceForward(selectedSubject);
-            Vector3 subject = selectedSubject.position;
             Vector3 side = Vector3.Cross(Vector3.up, forward);
-            Bounds bounds = VisibleBounds(selectedSubject);
-            float radius = Mathf.Max(bounds.extents.x, bounds.extents.z);
-            float top = Mathf.Max(0f, bounds.max.y - subject.y);
-            focus = bounds.center;
+            Vector3 subject = selectedSubject.position;
             if (IsUav(selectedSubject))
             {
-                float back = Mathf.Max(4.8f, radius * 3.4f);
-                float height = Mathf.Max(3f, top + 2.2f);
-                position = focus - forward * back + side * (back * .35f) + Vector3.up * height;
-                desiredFieldOfView = 45f;
+                focus = subject + Vector3.up * .32f + forward * .13f;
+                position = subject - forward * 2.42f + side * 1.47f + Vector3.up * 1.23f;
+                desiredFieldOfView = 39f;
                 return;
             }
-
-            float distance = Mathf.Max(4.8f, radius * 4f);
-            float heightUsv = Mathf.Max(2.8f, top + 1.5f);
-            focus -= forward * Mathf.Max(.35f, radius * .5f);
-            position = focus - forward * distance + side * (distance * .44f) + Vector3.up * heightUsv;
-            desiredFieldOfView = 45f;
+            // Low aft quarter, with some room between the transom and the
+            // lower edge for the two broken foam trails.
+            focus = subject + Vector3.up * .39f - forward * .23f;
+            position = subject - forward * 3.18f + side * 2.54f + Vector3.up * 1.36f;
+            desiredFieldOfView = 42f;
         }
 
         private Vector3 ResolveDeviceOcclusion(Vector3 focus, Vector3 desiredPosition)
@@ -536,6 +623,23 @@ namespace UavUsv.PlatformTools
         private readonly Dictionary<Transform, Renderer[]> framingRenderers = new Dictionary<Transform, Renderer[]>();
         private readonly List<Vector3> framingPoints = new List<Vector3>();
 
+        // A spinning propeller's renderer bounds change even at a fixed pose.
+        // Use the same swept envelope for labels and the overview fit, otherwise
+        // the camera itself can move the projected anchor. Keep the actual
+        // renderer bounds for the independent framing report.
+        private Bounds LayoutBounds(Transform subject)
+        {
+            if (!IsUav(subject)) return VisibleBounds(subject);
+
+            // M3-F900: motor radius sqrt(2) * .318 m plus .284 m blade reach.
+            // The root is at the feet. Ignore yaw and the animated body pivot.
+            Vector3 scale = subject.lossyScale;
+            float radius = .75f * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
+            float height = Mathf.Abs(scale.y);
+            return new Bounds(subject.position + Vector3.up * (.30f * height),
+                new Vector3(2f * radius, .64f * height, 2f * radius));
+        }
+
         private Bounds VisibleBounds(Transform subject)
         {
             if (!framingRenderers.TryGetValue(subject, out Renderer[] renderers))
@@ -555,56 +659,138 @@ namespace UavUsv.PlatformTools
             return bounds;
         }
 
+        private Vector3 BoundsCenter(Quaternion inverse)
+        {
+            Vector3 min = Vector3.one * float.PositiveInfinity;
+            Vector3 max = Vector3.one * float.NegativeInfinity;
+            foreach (Vector3 point in framingPoints)
+            {
+                Vector3 p = inverse * point;
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+            return framingPoints.Count == 0 ? Vector3.zero : (min + max) * .5f;
+        }
+
+        private float FitDistance(Quaternion angle, Vector3 center, float slopeX, float slopeY)
+        {
+            Quaternion inverse = Quaternion.Inverse(angle);
+            float backY = (angle * Vector3.back).y;
+            float required = Mathf.Max(12f, (MinimumCameraHeight - center.y) / backY);
+            foreach (Vector3 point in framingPoints)
+            {
+                Vector3 local = inverse * (point - center);
+                required = Mathf.Max(required, Mathf.Abs(local.x) / slopeX - local.z);
+                required = Mathf.Max(required, Mathf.Abs(local.y) / slopeY - local.z);
+                required = Mathf.Max(required, observedCamera.nearClipPlane + 1f - local.z);
+            }
+            return required;
+        }
+
+        // Balance the visible margins at the proposed distance. In a low oblique
+        // view the nearest subjects otherwise use much more of the lower frame.
+        private Vector3 ProjectedCenter(Quaternion angle, float radius)
+        {
+            Quaternion inverse = Quaternion.Inverse(angle);
+            Vector3 center = BoundsCenter(inverse);
+            Vector2 lo = Vector2.one * float.PositiveInfinity;
+            Vector2 hi = Vector2.one * float.NegativeInfinity;
+            float nearest = radius;
+            foreach (Vector3 point in framingPoints)
+            {
+                Vector3 local = inverse * point - center;
+                float depth = Mathf.Max(1f, radius + local.z);
+                nearest = Mathf.Min(nearest, depth);
+                Vector2 xy = new Vector2(local.x, local.y) / depth;
+                lo = Vector2.Min(lo, xy);
+                hi = Vector2.Max(hi, xy);
+            }
+            Vector2 shift = (lo + hi) * (.5f * nearest);
+            return angle * (center + new Vector3(shift.x, shift.y, 0f));
+        }
+
+        private void AddCorners(Transform subject)
+        {
+            Bounds bounds = LayoutBounds(subject);
+            // Bobbing is local to each boat. Feeding it into the camera fit
+            // shifts all stationary UAV anchors together as each wave passes.
+            if (subject.TryGetComponent(out PrototypeBWake wake) && wake.isActiveAndEnabled)
+                bounds.center -= Vector3.up * wake.VisualHeightOffset;
+            for (int corner = 0; corner < 8; corner++)
+                framingPoints.Add(bounds.center + Vector3.Scale(bounds.extents, new Vector3(
+                    (corner & 1) == 0 ? -1f : 1f,
+                    (corner & 2) == 0 ? -1f : 1f,
+                    (corner & 4) == 0 ? -1f : 1f)));
+        }
+
         private void CalculateOverview(out Vector3 position, out Vector3 focus)
         {
-            // Fit the escort group to the current canvas using its full hull
-            // bounds, altitude and perspective depth.
-            const float fov = 48f;
-            Quaternion rotation = Quaternion.Euler(42f, -35f, 0f);
-            Quaternion inverse = Quaternion.Inverse(rotation);
-            Vector3 cameraBack = rotation * Vector3.back;
             framingPoints.Clear();
-            Vector3 minimum = Vector3.one * float.PositiveInfinity;
-            Vector3 maximum = Vector3.one * float.NegativeInfinity;
+            wideTargets.Clear();
+            closeTargets.Clear();
             foreach (Transform subject in OverviewTargets)
             {
                 if (!subject || !subject.gameObject.activeInHierarchy) continue;
-                Bounds bounds = VisibleBounds(subject);
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    Vector3 point = bounds.center + Vector3.Scale(bounds.extents, new Vector3(
-                        (corner & 1) == 0 ? -1f : 1f,
-                        (corner & 2) == 0 ? -1f : 1f,
-                        (corner & 4) == 0 ? -1f : 1f));
-                    Vector3 projected = inverse * point;
-                    minimum = Vector3.Min(minimum, projected);
-                    maximum = Vector3.Max(maximum, projected);
-                    framingPoints.Add(point);
-                }
+                wideTargets.Add(subject);
+                AddCorners(subject);
             }
-            Vector3 rawFocus = framingPoints.Count == 0 ? Vector3.zero : rotation * ((minimum + maximum) * .5f);
-            if (!overviewFrameInitialized) overviewFocus = rawFocus;
-            else overviewFocus = Vector3.Lerp(overviewFocus, rawFocus, 1f-Mathf.Exp(-3f*Time.unscaledDeltaTime));
 
+            bool escort = overviewTargets.Count != 0 && framingPoints.Count != 0;
+            float aspect = Mathf.Max(.1f, observedCamera.aspect);
+            Quaternion angle = Quaternion.Euler(42f, -35f, 0f);
+            Vector3 rawFocus = angle * BoundsCenter(Quaternion.Inverse(angle));
+            float fov = 48f;
             float tanY = Mathf.Tan(fov * Mathf.Deg2Rad * .5f);
-            float tanX = tanY * Mathf.Max(.1f, observedCamera.aspect);
-            float required = Mathf.Max(12f, (MinimumCameraHeight - overviewFocus.y) / cameraBack.y);
-            foreach (Vector3 point in framingPoints)
+            float targetDistance = 0f;
+            if (escort)
             {
-                Vector3 local = inverse * (point-overviewFocus);
-                // Use binary overloads: the params overload allocates an array
-                // for every corner of every vessel on every render frame.
-                required = Mathf.Max(required, Mathf.Abs(local.x)/(tanX*.90f)-local.z);
-                required = Mathf.Max(required, Mathf.Abs(local.y)/(tanY*.86f)-local.z);
-                required = Mathf.Max(required, observedCamera.nearClipPlane+1f-local.z);
+                // Limit magnification relative to the previous full-group framing,
+                // including at the berth where the helipad can hide nearby boats.
+                float reference = FitDistance(angle, rawFocus, tanY * aspect * .90f, tanY * .86f);
+                angle = Quaternion.Euler(28f, -48f, 0f);
+                fov = FleetOverviewFraming.VerticalFov;
+                float newTan = Mathf.Tan(fov * Mathf.Deg2Rad * .5f);
+                targetDistance = reference * tanY / (newTan * 1.49f);
+                tanY = newTan;
+                rawFocus = ProjectedCenter(angle, targetDistance);
+                if (replayShot.First) closeTargets.Add(replayShot.First);
+                if (replayShot.Second) closeTargets.Add(replayShot.Second);
+                if (replayShot.IncludePair && closeTargets.Count > 0)
+                {
+                    // Preserve the old seven-subject fit as the zoom reference.
+                    // Only the photographic framing changes; selection is untouched.
+                    float baseline = Mathf.Max(targetDistance,
+                        FitDistance(angle, rawFocus, tanY * aspect * .93f, tanY * .91f));
+                    foreach (Transform boat in closeTargets)
+                    {
+                        if (wideTargets.Contains(boat)) continue;
+                        wideTargets.Add(boat);
+                        AddCorners(boat);
+                    }
+                    wideShot.Solve(framingPoints, aspect, LeftMargin, baseline,
+                        observedCamera.nearClipPlane + 1f, replayShot.ShowingPair, out position, out focus);
+                    overviewFocus = focus;
+                    overviewDistance = (position - focus).magnitude;
+                    overviewFrameInitialized = true;
+                    desiredFieldOfView = fov;
+                    return;
+                }
+                wideShot.Reset();
             }
+            if (!overviewFrameInitialized) overviewFocus = rawFocus;
+            else overviewFocus = Vector3.Lerp(overviewFocus, rawFocus,
+                1f - Mathf.Exp(-(escort ? 5f : 3f) * Time.unscaledDeltaTime));
+
+            Vector3 cameraBack = angle * Vector3.back;
+            float required = Mathf.Max(targetDistance, FitDistance(angle, overviewFocus,
+                tanY * aspect * (escort ? .93f : .90f), tanY * (escort ? .91f : .86f)));
             // Expansion is a visibility constraint; contraction is damped.
             // Normal motion changes the fitted distance continuously. Only a
             // newly generated scenario needs a one-time reframing jump.
             if (!overviewFrameInitialized || required > overviewDistance) overviewDistance = required;
             else if (required < overviewDistance*.97f)
                 overviewDistance = Mathf.Lerp(overviewDistance, required, 1f-Mathf.Exp(-1.4f*Time.unscaledDeltaTime));
-            overviewFrameInitialized = true;
+            overviewFrameInitialized = framingPoints.Count > 0;
             focus = overviewFocus;
             position = focus + cameraBack * overviewDistance;
             desiredFieldOfView = fov;
@@ -624,7 +810,7 @@ namespace UavUsv.PlatformTools
 
         public FramingReport GetFramingReport()
         {
-            var report = new FramingReport { controller = CurrentModeName, revision = "fleet-overview-20261211",
+            var report = new FramingReport { controller = CurrentModeName, revision = "fleet-b-greyred-20261213-r3",
                 minimumX = 1f, minimumY = 1f, maximumX = 0f, maximumY = 0f,
                 minimumDevicePixels = float.MaxValue };
             if (!observedCamera) return report;
@@ -632,7 +818,8 @@ namespace UavUsv.PlatformTools
             Vector3 cp = observedCamera.transform.position;
             report.cameraX=cp.x; report.cameraY=cp.y; report.cameraZ=cp.z;
             report.focusX=overviewFocus.x; report.focusY=overviewFocus.y; report.focusZ=overviewFocus.z;
-            foreach (Transform subject in mode == ObservationMode.Overview ? OverviewTargets : sceneTargets)
+            var visibleGroup = replayShot.ShowingPair ? closeTargets : wideTargets;
+            foreach (Transform subject in mode == ObservationMode.Overview ? visibleGroup : sceneTargets)
             {
                 if (!subject || !subject.gameObject.activeInHierarchy) continue;
                 report.deviceCount++;
