@@ -127,6 +127,7 @@ namespace UavUsv.PlatformTools
         public long runId;
         public long sequence;
         public long sampleTime;
+        public bool responseOverview;
         public UavUsv.VirtualPose[] vehicles;
         public UavUsv.VirtualPose[] targets;
         public VirtualPoseInput[] poses;

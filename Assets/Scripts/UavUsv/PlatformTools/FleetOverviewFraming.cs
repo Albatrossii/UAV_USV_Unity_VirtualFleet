@@ -3,18 +3,24 @@ using UnityEngine;
 
 namespace UavUsv.PlatformTools
 {
-    // Runs only after the two replay boats have appeared. Fit the actual
-    // projected hulls, keeping the left-hand telemetry panel out of the shot.
+    // Fit the display bounds at every step of the orbit, including the opening formation.
     internal sealed class FleetOverviewFraming
     {
         public const float VerticalFov = 41f;
         private static readonly float TanY = Mathf.Tan(VerticalFov * .5f * Mathf.Deg2Rad);
         private const float PreferredLimit = 1.20f;
+        private const float ResponsePitch = 20f;
+        private const float TransitionSeconds = 1.4f;
+        private float transitionTime, entryPitch;
         private float yaw, pitch, targetYaw, targetPitch, radius, nextSearch;
         private Vector3 pivot;
         private bool initialized;
 
-        public void Reset() => initialized = false;
+        public void Reset()
+        {
+            initialized = false;
+            transitionTime = 0f;
+        }
 
         private struct Frame
         {
@@ -27,14 +33,14 @@ namespace UavUsv.PlatformTools
         // left * depth <= x - centreX <= right * depth. Intersecting all
         // these intervals gives both the closest legal distance and the
         // range of pivots that keep every corner on screen at that distance.
-        private static Frame Fit(List<Vector3> points, float aspect, float leftMargin,
+        private static Frame Fit(List<Vector3> points, float aspect, float inset,
             float yaw, float pitch, float minRadius, float near)
         {
             Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
             Quaternion inverse = Quaternion.Inverse(rotation);
-            float left = (2f * leftMargin - 1f) * aspect * TanY;
-            float right = .95f * aspect * TanY;
-            float bottom = -.92f * TanY, top = .89f * TanY;
+            float left = (2f * Mathf.Max(.055f, inset) - 1f) * aspect * TanY;
+            float right = (1f - 2f * Mathf.Max(.055f, -inset)) * aspect * TanY;
+            float bottom = -.86f * TanY, top = .80f * TanY;
             float x0 = float.NegativeInfinity, x1 = float.PositiveInfinity;
             float y0 = float.NegativeInfinity, y1 = float.PositiveInfinity;
             float z0 = float.PositiveInfinity, z1 = float.NegativeInfinity;
@@ -59,7 +65,7 @@ namespace UavUsv.PlatformTools
 
         // Prefer distinct silhouettes over a small saving in lens distance.
         // Each consecutive group of eight points is one renderer bounds box.
-        private readonly Vector2[] screen = new Vector2[10];
+        private readonly Vector2[] screen = new Vector2[32];
         private float OverlapCost(List<Vector3> points, Frame frame)
         {
             Quaternion inverse = Quaternion.Inverse(frame.rotation);
@@ -79,32 +85,32 @@ namespace UavUsv.PlatformTools
             return penalty;
         }
 
-        public void Solve(List<Vector3> points, float aspect, float left, float baseline,
-            float near, bool behindCloseUp, out Vector3 position, out Vector3 focus)
+        public void Solve(List<Vector3> points, float aspect, float inset, float baseline,
+            float near, bool responseOverview, float deltaTime, out Vector3 position, out Vector3 focus)
         {
-            float dt = Time.unscaledDeltaTime;
-            float floor = baseline * .93f;
-            if (!initialized || Time.unscaledTime >= nextSearch)
+            float dt = Mathf.Clamp(deltaTime, 0f, .1f);
+            baseline = Mathf.Max(12f, baseline);
+            float floor = Mathf.Max(12f, baseline * .90f);
+            if (!initialized || (!responseOverview && Time.unscaledTime >= nextSearch))
             {
                 nextSearch = Time.unscaledTime + .38f;
                 float best = float.PositiveInfinity;
                 // Test the incumbent first. Do not change direction for a
                 // marginal improvement as the hulls bob and turn.
                 float refYaw = initialized ? targetYaw : -48f;
-                float refPitch = initialized ? targetPitch : 28f;
-                // Search broadly while hidden. Once visible, use nearby views:
-                // the arc between two equally good distant bearings can require
-                // a much wider shot than either endpoint.
-                int steps = !initialized || behindCloseUp ? 48 : 10;
+                float refPitch = initialized ? targetPitch : 38f;
+                // Choose the opening angle once. After that only examine nearby
+                // directions, so passing subjects never trigger a reverse angle.
+                int steps = !initialized ? 48 : 10;
                 for (int i = -1; i < (steps + 1) * 5; ++i)
                 {
                     float az = i < 0 ? refYaw :
                         (steps == 48 ? -165f : refYaw - 25f) + (i % (steps + 1)) * 5f;
-                    float el = i < 0 ? refPitch : 20f + (i / (steps + 1)) * 4f;
-                    Frame candidate = Fit(points, aspect, left, az, el, floor, near);
+                    float el = i < 0 ? refPitch : 28f + (i / (steps + 1)) * 5f;
+                    Frame candidate = Fit(points, aspect, inset, az, el, floor, near);
                     float ratio = candidate.distance / baseline;
                     float cost = ratio + Mathf.Max(0f, ratio - PreferredLimit) * 2f
-                        + Mathf.Abs(el - 28f) * .009f + OverlapCost(points, candidate);
+                        + Mathf.Abs(el - 38f) * .014f + OverlapCost(points, candidate);
                     cost += Mathf.Abs(Mathf.DeltaAngle(refYaw, az)) * (initialized ? .0022f : .0012f);
                     if (initialized && i >= 0) cost += .035f;
                     if (cost >= best) continue;
@@ -113,23 +119,42 @@ namespace UavUsv.PlatformTools
                     targetPitch = el;
                 }
             }
-            // Prepare the wide shot while the audience sees the close-up.
-            // In plain view, orbit slowly and keep fitting during the move.
-            if (!initialized || behindCloseUp) { yaw = targetYaw; pitch = targetPitch; }
+            if (!initialized) { yaw = targetYaw; pitch = targetPitch; }
+            if (responseOverview)
+            {
+                // Keep the horizontal bearing steady as the camera settles into
+                // the lower, side-on overview.
+                if (transitionTime == 0f) entryPitch = pitch;
+                transitionTime = Mathf.Min(TransitionSeconds, transitionTime + dt);
+                pitch = Mathf.SmoothStep(entryPitch, ResponsePitch, transitionTime / TransitionSeconds);
+            }
             else
             {
-                yaw = Mathf.MoveTowardsAngle(yaw, targetYaw, dt * 8f);
-                pitch = Mathf.MoveTowards(pitch, targetPitch, dt * 4f);
+                transitionTime = 0f;
+                if (initialized)
+                {
+                    yaw = Mathf.MoveTowardsAngle(yaw, targetYaw, dt * 8f);
+                    pitch = Mathf.MoveTowards(pitch, targetPitch, dt * 4f);
+                }
             }
-            Frame fit = Fit(points, aspect, left, yaw, pitch, floor, near);
-            float wanted = fit.distance * 1.014f;
-            if (!initialized || behindCloseUp) { pivot = fit.center; radius = wanted; }
+            Frame fit = Fit(points, aspect, inset, yaw, pitch, floor, near);
+            // Expand immediately when a hull would leave the frame. The newly
+            // included models already ease into the fit in CalculateOverview.
+            float wanted = fit.distance * 1.03f;
+            if (!initialized) { pivot = fit.center; radius = wanted; }
             else
             {
                 float ease = 1f - Mathf.Exp(-6f * dt);
-                Vector3 residual = Vector3.ClampMagnitude(pivot - fit.center, fit.distance * .009f);
-                pivot = Vector3.Lerp(fit.center + residual, fit.center, ease);
-                radius = Mathf.Max(wanted, Mathf.Lerp(radius, wanted, 1f - Mathf.Exp(-2.4f * dt)));
+                radius = Mathf.Max(wanted, Mathf.Lerp(radius, wanted, 1f - Mathf.Exp(-1.9f * dt)));
+                Vector3 residual = Quaternion.Inverse(fit.rotation) *
+                    Vector3.ClampMagnitude(pivot - fit.center, fit.distance * .010f);
+                // On a narrow viewport even a tiny lag can push a hull
+                // under the chart. Spend only the spare depth on smoothing.
+                float slack = Mathf.Max(0f, radius - fit.distance - residual.z) * TanY;
+                float horizontal = slack * aspect * (1f - 2f * Mathf.Max(.055f, Mathf.Abs(inset)));
+                residual.x = Mathf.Clamp(residual.x, -horizontal, horizontal);
+                residual.y = Mathf.Clamp(residual.y, -.8f * slack, .8f * slack);
+                pivot = fit.center + fit.rotation * residual * (1f - ease);
             }
             initialized = true;
             focus = pivot;
