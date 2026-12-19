@@ -15,6 +15,7 @@ namespace UavUsv
         [SerializeField] private VirtualFleetManager fleetManager;
         private VirtualFleetSceneSafety initializationSafety;
         private SimulationBootstrap simulationBootstrap;
+        private VirtualFleetReturnInfrastructure returnInfrastructure;
 
         public VirtualFleetManager FleetManager => fleetManager;
         public bool CanModifyFleet => fleetManager && fleetManager.CanModifyFleet;
@@ -42,6 +43,7 @@ namespace UavUsv
             if (!fleetManager.CanModifyFleet)
                 throw new InvalidOperationException("scenario_locked");
             ValidateConfig(config);
+            if (returnInfrastructure) returnInfrastructure.Clear();
             CurrentConfig = CloneConfig(config);
             if (simulationBootstrap)
             {
@@ -68,6 +70,7 @@ namespace UavUsv
                 CurrentConfig.seed,
                 TargetCodes(CurrentConfig.initialPoses, CurrentConfig.targetCount)
             );
+            UpdateReturnInfrastructure(CurrentConfig.returnInfrastructure);
             ApplyInitialScenarioPoses();
             ValidateInitialScenarioPoses();
             if (simulationBootstrap)
@@ -98,6 +101,11 @@ namespace UavUsv
             if (batch.sequence <= LastAppliedSequence)
                 return Failure(result, "sequence_rewind", "sequence 未严格递增");
 
+            // Older cached frames may omit this optional extension. Preserve
+            // the metadata loaded for this run; Configure clears it on reload.
+            if (batch.returnInfrastructure != null)
+                UpdateReturnInfrastructure(batch.returnInfrastructure);
+
             var missing = new System.Collections.Generic.List<string>();
             var unknown = new System.Collections.Generic.List<string>();
             int applied = 0;
@@ -110,6 +118,7 @@ namespace UavUsv
                 applied += ApplyPose(
                     poses[i],
                     false,
+                    batch.sampleTime,
                     seen,
                     unknown
                 );
@@ -121,6 +130,7 @@ namespace UavUsv
                 applied += ApplyPose(
                     targetPoses[i],
                     true,
+                    batch.sampleTime,
                     seen,
                     unknown
                 );
@@ -207,6 +217,16 @@ namespace UavUsv
                 throw new InvalidOperationException("VirtualFleetManager 未绑定");
         }
 
+        private void UpdateReturnInfrastructure(ReturnInfrastructureDefinition definition)
+        {
+            if (!returnInfrastructure)
+                returnInfrastructure = GetComponent<VirtualFleetReturnInfrastructure>();
+            if (!returnInfrastructure && definition != null)
+                returnInfrastructure = gameObject.AddComponent<VirtualFleetReturnInfrastructure>();
+            if (returnInfrastructure)
+                returnInfrastructure.Configure(CurrentRunId, definition);
+        }
+
         private void ValidateInitialScenarioPoses()
         {
             if (!initializationSafety)
@@ -259,7 +279,8 @@ namespace UavUsv
                 initialHeadingDeg = NormalizeHeading(config.initialHeadingDeg),
                 seed = config.seed,
                 initialPosesCoordinateFrame = config.initialPosesCoordinateFrame,
-                initialPoses = config.initialPoses
+                initialPoses = config.initialPoses,
+                returnInfrastructure = config.returnInfrastructure
             };
         }
 
@@ -328,6 +349,8 @@ namespace UavUsv
                     known == null ? string.Empty : known.deviceType,
                     pose.headingDeg
                 );
+                if (returnInfrastructure && known != null)
+                    position = returnInfrastructure.AdjustGroundContact(pose, known.transform, position);
                 bool updated = fleetManager.TryApplyPoseImmediate(
                     pose.deviceCode,
                     position,
@@ -361,6 +384,7 @@ namespace UavUsv
         private int ApplyPose(
             VirtualPose pose,
             bool target,
+            long sampleTime,
             System.Collections.Generic.HashSet<string> seen,
             System.Collections.Generic.List<string> unknown)
         {
@@ -387,9 +411,9 @@ namespace UavUsv
                 known.deviceType,
                 pose.headingDeg
             );
-            bool applied = target
-                ? TryApplyTargetPose(code, position, rotation, pose.state)
-                : fleetManager.TryApplyPose(code, position, rotation, pose.state);
+            if (returnInfrastructure && !target)
+                position = returnInfrastructure.AdjustGroundContact(pose, known.transform, position);
+            bool applied = fleetManager.TryApplyPose(code, position, rotation, pose.state, sampleTime);
             return applied ? 1 : 0;
         }
 

@@ -20,6 +20,19 @@ namespace UavUsv
         private readonly List<VirtualFleetDeviceState> uavs = new List<VirtualFleetDeviceState>();
         private readonly List<VirtualFleetDeviceState> usvs = new List<VirtualFleetDeviceState>();
         private readonly List<VirtualFleetDeviceState> targets = new List<VirtualFleetDeviceState>();
+        private readonly HashSet<Transform> hiddenContacts = new HashSet<Transform>();
+        private bool fleetVisible = true;
+
+        private void ApplyContactVisibility(VirtualFleetDeviceState state, string status)
+        {
+            if (state.deviceType != "TARGET" || string.IsNullOrWhiteSpace(status)) return;
+            if (string.Equals(status, "HIDDEN", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(status, "WAITING", StringComparison.OrdinalIgnoreCase))
+                hiddenContacts.Add(state.transform);
+            else
+                hiddenContacts.Remove(state.transform);
+            state.transform.gameObject.SetActive(fleetVisible && !hiddenContacts.Contains(state.transform));
+        }
         private int nextUavNumber = 1;
         private int nextUsvNumber = 1;
         private int currentRandomSeed = DefaultRandomSeed;
@@ -27,6 +40,8 @@ namespace UavUsv
         private Transform externalProtectedTargetTransform;
         private Transform externalThreatTargetTransform;
         private VirtualFleetMissionState missionState = VirtualFleetMissionState.Stopped;
+        private readonly Dictionary<string, VirtualFleetPosePlayback> posePlayback =
+            new Dictionary<string, VirtualFleetPosePlayback>(StringComparer.OrdinalIgnoreCase);
 
         public VirtualFleetMissionState MissionState => missionState;
         public int UavCount => uavs.Count;
@@ -45,9 +60,11 @@ namespace UavUsv
 
         public void SetFleetVisible(bool visible)
         {
+            fleetVisible = visible;
             SetVisible(uavs, visible);
             SetVisible(usvs, visible);
-            SetVisible(targets, visible);
+            foreach (var target in targets)
+                if (target.transform) target.transform.gameObject.SetActive(visible && !hiddenContacts.Contains(target.transform));
         }
 
         private void LateUpdate()
@@ -118,13 +135,24 @@ namespace UavUsv
             string deviceCode,
             Vector3 position,
             Quaternion rotation,
-            string status)
+            string status,
+            long sampleTime = 0)
         {
             VirtualFleetDeviceState state = FindDevice(deviceCode);
             if (state == null || !state.transform)
                 return false;
 
+            if (!posePlayback.TryGetValue(state.deviceCode, out VirtualFleetPosePlayback playback))
+            {
+                playback = new VirtualFleetPosePlayback();
+                posePlayback[state.deviceCode] = playback;
+            }
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (!playback.Add(sampleTime, position, rotation, now,
+                    state.transform.position, state.transform.rotation))
+                return false;
             state.desiredPosition = position;
+            ApplyContactVisibility(state, status);
             state.desiredRotation = rotation;
             state.hasDesiredPose = true;
             if (!string.IsNullOrWhiteSpace(status))
@@ -142,6 +170,8 @@ namespace UavUsv
             if (state == null || !state.transform)
                 return false;
             state.transform.SetPositionAndRotation(position, rotation);
+            ApplyContactVisibility(state, status);
+            posePlayback.Remove(state.deviceCode);
             state.position = state.desiredPosition = position;
             state.rotation = state.desiredRotation = rotation;
             state.hasDesiredPose = true;
@@ -301,7 +331,7 @@ namespace UavUsv
             };
         }
 
-        private static void SmoothDevices(
+        private void SmoothDevices(
             List<VirtualFleetDeviceState> devices,
             float positionT,
             float deltaTime)
@@ -314,11 +344,14 @@ namespace UavUsv
                 // Reset/spawn uses TryApplyPoseImmediate explicitly. Never
                 // infer a reset from a large streamed position difference.
                 Vector3 positionBefore = state.transform.position;
-                state.transform.position = Vector3.Lerp(
-                        state.transform.position,
-                        state.desiredPosition,
-                        positionT
-                    );
+                Quaternion displayedRotation = state.desiredRotation;
+                if (posePlayback.TryGetValue(state.deviceCode, out VirtualFleetPosePlayback playback)
+                    && playback.Evaluate(Time.realtimeSinceStartupAsDouble,
+                        out Vector3 displayedPosition, out displayedRotation))
+                    state.transform.position = displayedPosition;
+                else
+                    state.transform.position = Vector3.Lerp(state.transform.position,
+                        state.desiredPosition, positionT);
                 float movedSqr = (state.transform.position - positionBefore).sqrMagnitude;
                 if (state.deviceType == "TARGET")
                 {
@@ -331,7 +364,7 @@ namespace UavUsv
                     motion.y = 0f;
                     state.transform.rotation = motion.sqrMagnitude > 0.00000001f
                         ? Quaternion.Euler(0f, -Mathf.Atan2(motion.z, motion.x) * Mathf.Rad2Deg, 0f)
-                        : Quaternion.RotateTowards(state.transform.rotation, state.desiredRotation,
+                        : Quaternion.RotateTowards(state.transform.rotation, displayedRotation,
                             72f * Mathf.Max(0f, deltaTime));
                     state.position = state.transform.position;
                     state.rotation = state.transform.rotation;
@@ -351,7 +384,7 @@ namespace UavUsv
                 // correction, and therefore applies at every fleet size.
                 float headingError = Quaternion.Angle(
                     state.transform.rotation,
-                    state.desiredRotation
+                    displayedRotation
                 );
                 bool shouldRotate = state.deviceType != "USV"
                     || movedSqr > 0.000004f
@@ -364,7 +397,7 @@ namespace UavUsv
                         : maximumYawRate;
                     state.transform.rotation = Quaternion.RotateTowards(
                         state.transform.rotation,
-                        state.desiredRotation,
+                        displayedRotation,
                         appliedYawRate * Mathf.Max(0f, deltaTime)
                     );
                 }
@@ -391,6 +424,7 @@ namespace UavUsv
 
         private void ClearFleet()
         {
+            posePlayback.Clear();
             for (int i = 0; i < uavs.Count; i++)
                 if (uavs[i].transform) Destroy(uavs[i].transform.gameObject);
             for (int i = 0; i < usvs.Count; i++)
@@ -403,6 +437,7 @@ namespace UavUsv
             uavs.Clear();
             usvs.Clear();
             targets.Clear();
+            hiddenContacts.Clear();
         }
 
         private void SetMissionState(VirtualFleetMissionState nextState)

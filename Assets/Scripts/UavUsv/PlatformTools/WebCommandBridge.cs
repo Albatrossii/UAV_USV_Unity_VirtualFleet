@@ -27,6 +27,7 @@ namespace UavUsv.PlatformTools
         private sealed class VuePayload
         {
             public string deviceCode;
+            public string[] deviceCodes;
             public string mode;
             public string command;
         }
@@ -159,6 +160,16 @@ namespace UavUsv.PlatformTools
             VuePayload payload = message.payload ?? new VuePayload();
             switch (type)
             {
+                case "focuscommand":
+                    bool focused = observer.FocusCommand(payload.deviceCodes);
+                    PostCameraResult(message.requestId, focused, observer.CurrentDeviceCode,
+                        observer.CurrentModeName, observer.CurrentProfileName, focused ? "Command focus active" : "Command nodes unavailable");
+                    break;
+                case "restorecommandcamera":
+                    observer.RestoreCommandCamera();
+                    PostCameraResult(message.requestId, true, observer.CurrentDeviceCode,
+                        observer.CurrentModeName, observer.CurrentProfileName, "Previous camera restored");
+                    break;
                 case "selectdevice":
                     SelectDevice(message.requestId, payload.deviceCode);
                     break;
@@ -175,6 +186,11 @@ namespace UavUsv.PlatformTools
                     ExecuteVehicleCommand(message.requestId, payload.deviceCode, payload.command);
                     break;
             }
+        }
+
+        public void SetEscortRanges(string value)
+        {
+            if (EnsureObserver()) observer.ShowEscortRanges = value == "1";
         }
 
         private bool EnsureObserver()

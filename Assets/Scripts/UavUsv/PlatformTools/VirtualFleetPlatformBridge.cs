@@ -231,7 +231,8 @@ namespace UavUsv.PlatformTools
                     )
                         ? VirtualFleetProtocol.GlobalCoordinateFrame
                         : input.initialPosesCoordinateFrame,
-                    initialPoses = input.initialPoses
+                    initialPoses = input.initialPoses,
+                    returnInfrastructure = input.returnInfrastructure
                 }
             });
         }
@@ -384,7 +385,8 @@ namespace UavUsv.PlatformTools
                         "object-pool",
                         "pose-batch",
                         "mission-control",
-                        "single-device-status"
+                        "single-device-status",
+                        "escort-ranges"
                     }
                 }
             });
@@ -815,7 +817,8 @@ namespace UavUsv.PlatformTools
                 )
                     ? VirtualFleetProtocol.GlobalCoordinateFrame
                     : payload.initialPosesCoordinateFrame,
-                initialPoses = payload.initialPoses
+                initialPoses = payload.initialPoses,
+                returnInfrastructure = payload.returnInfrastructure
             };
         }
 
@@ -829,7 +832,8 @@ namespace UavUsv.PlatformTools
                 sequence = payload.sequence,
                 sampleTime = payload.sampleTime > 0 ? payload.sampleTime : Now(),
                 vehicles = payload.vehicles ?? ConvertInputs(payload.poses),
-                targets = payload.targets
+                targets = payload.targets,
+                returnInfrastructure = payload.returnInfrastructure
             };
         }
 
@@ -1008,6 +1012,7 @@ namespace UavUsv.PlatformTools
             public int seed;
             public string initialPosesCoordinateFrame;
             public UavUsv.VirtualPose[] initialPoses;
+            public UavUsv.ReturnInfrastructureDefinition returnInfrastructure;
         }
 
         [Serializable]

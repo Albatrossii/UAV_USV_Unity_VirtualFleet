@@ -314,6 +314,7 @@
         return {
           runtimeMode: String(source.runtimeMode || 'VIRTUAL_SIMULATION'),
           coordinateFrame: String(source.coordinateFrame || 'GLOBAL_ENU'),
+          returnInfrastructure: source.returnInfrastructure || null,
           runId: finiteNumber(source.runId || runId, 0),
           sequence: finiteNumber(source.sequence, 0),
           sampleTime: finiteNumber(
@@ -405,6 +406,7 @@
             initialPoses: Array.isArray(payload.initialPoses)
               ? payload.initialPoses.map(normalizePose)
               : [],
+            returnInfrastructure: payload.returnInfrastructure || null,
             sceneName: String(payload.sceneName || ''),
             coordinateSystem: String(payload.coordinateSystem || 'ROS_ENU'),
           });

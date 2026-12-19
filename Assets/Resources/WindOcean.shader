@@ -9,6 +9,9 @@ Shader "UavUsv/WindOcean"
         _WindSpeed ("Wind Speed", Range(0, 20)) = 6.5
         _WaveAmplitude ("Wave Amplitude", Range(0, 1.5)) = 0.42
         _Smoothness ("Smoothness", Range(0, 1)) = 0.08
+        _GridStrength ("Perspective Grid", Range(0, 0.12)) = 0.06
+        _GridSize ("Grid Size", Float) = 25
+        _GridFadeDistance ("Grid Fade Distance", Float) = 220
         [HideInInspector] _PlanarReflectionTex ("Planar Reflection", 2D) = "black" {}
         [HideInInspector] _ReflectionAvailable ("Reflection Available", Float) = 0
     }
@@ -30,11 +33,15 @@ Shader "UavUsv/WindOcean"
         float4 _WindDirection;
         float _WindSpeed;
         float _WaveAmplitude;
+        float _GridStrength;
+        float _GridSize;
+        float _GridFadeDistance;
 
         struct Input
         {
             float3 viewDir;
             float waveHeight;
+            float3 worldPos;
         };
 
         float2 Rotate2(float2 v, float angle)
@@ -87,6 +94,14 @@ Shader "UavUsv/WindOcean"
             // Crest/trough tint — the mottled dark patches from the reference shot.
             float lift = saturate(IN.waveHeight * 1.8 + 0.5);
             fixed3 water = lerp(_DeepColor.rgb, _ShallowColor.rgb, lift * 0.35 + fresnel * 0.12);
+            float2 cell = IN.worldPos.xz / max(_GridSize, 1.0);
+            float2 edge = abs(frac(cell - 0.5) - 0.5);
+            float2 pixel = max(fwidth(cell), 0.0001);
+            float grid = 1.0 - saturate(min(edge.x / pixel.x, edge.y / pixel.y));
+            float fade = 1.0 - smoothstep(_GridFadeDistance * 0.3,
+                _GridFadeDistance, distance(_WorldSpaceCameraPos, IN.worldPos));
+            water = lerp(water, float3(0.165, 0.616, 0.722),
+                grid * _GridStrength * fade);
             o.Albedo = water;
             o.Emission = water * 0.02;
             o.Alpha = 1;

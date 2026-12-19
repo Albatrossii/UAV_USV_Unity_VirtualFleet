@@ -3380,9 +3380,9 @@ namespace UavUsv
                 detectionLockLine.enabled = showDebugOverlays;
             SyncSensorDebugRays(showDebugOverlays);
             if (captureRing)
-                captureRing.enabled = targetDetected;
+                captureRing.enabled = false;
             if (defenseRing)
-                defenseRing.enabled = targetDetected && (dronesAirborne || defenseEscortActive);
+                defenseRing.enabled = false;
             // 蓝圈 / 半蓝守卫弧在按 V 后仍保留。
             if (guardArcLine)
                 guardArcLine.enabled = useEscortGuardFormation && defenseEscortActive;

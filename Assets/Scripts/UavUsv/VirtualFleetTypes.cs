@@ -57,6 +57,7 @@ namespace UavUsv
         public int seed;
         public string initialPosesCoordinateFrame = "GLOBAL_ENU";
         public VirtualPose[] initialPoses;
+        public ReturnInfrastructureDefinition returnInfrastructure;
     }
 
     [Serializable]
@@ -82,6 +83,7 @@ namespace UavUsv
         public long sampleTime;
         public VirtualPose[] vehicles;
         public VirtualPose[] targets;
+        public ReturnInfrastructureDefinition returnInfrastructure;
     }
 
     [Serializable]

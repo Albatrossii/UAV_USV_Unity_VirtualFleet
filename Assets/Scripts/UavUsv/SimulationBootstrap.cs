@@ -143,6 +143,7 @@ namespace UavUsv
             );
 
             BuildCamera(usvs, uavs, friendly, enemy);
+            gameObject.AddComponent<SeaAirVisualEffects>().Configure(virtualFleet);
             SetVirtualScenarioReady(false);
             localScenario = FindObjectOfType<MultiAgentCaptureDefenseScenario>();
         }
@@ -224,16 +225,8 @@ namespace UavUsv
                 );
                 subjects.AddRange(usvs);
                 subjects.AddRange(uavs);
-                subjects.AddRange(missionTargets);
-                // Keep the shoreline operations base in the default/global
-                // composition without fitting the camera to the enormous
-                // island renderer. Its compact bounds are enough to retain
-                // the recognizable island edge and helipad in frame while
-                // preserving readable vehicle scale.
-                if (shoreCommandBase)
-                    subjects.Add(shoreCommandBase.transform);
-                if (islandUavBase)
-                    subjects.Add(islandUavBase);
+                // Fleet overview follows actual UAVs/USVs, not empty pads,
+                // static buildings, or distant protected/threat targets.
                 virtualFleetChaseCamera.SetGroupTargets(subjects.ToArray());
 
                 for (int i = 0; i < missionTargets.Length; i++)
@@ -400,6 +393,7 @@ namespace UavUsv
                 material.SetColor("_DeepColor", new Color(.05f, .12f, .16f, 1f));
                 material.SetColor("_ShallowColor", new Color(.13f, .21f, .23f, 1f));
                 material.SetFloat("_WaveAmplitude", 0f);
+                material.SetFloat("_GridStrength", 0f);
             }
             else
             {
@@ -605,15 +599,19 @@ namespace UavUsv
         {
             Transform root = new GameObject("enemy_ship").transform;
             root.localScale = Vector3.one * UnspecifiedVesselScale;
+            Color enemyHullColor = new Color(.353f, .408f, .447f);
+            Color enemyRoofColor = new Color(.172f, .208f, .239f);
+            Color warningRed = new Color(.902f, .224f, .275f);
+            Color wakeWhite = new Color(.88f, .94f, .96f, .42f);
             Material hull = Mat(
-                "Enemy near-black hull",
-                new Color(.035f, .042f, .05f),
+                "Enemy cool grey hull",
+                enemyHullColor,
                 .28f,
                 .5f
             );
             Material upperHull = Mat(
                 "Enemy charcoal upper hull",
-                new Color(.105f, .115f, .125f),
+                enemyHullColor * .82f,
                 .2f,
                 .42f
             );
@@ -625,16 +623,23 @@ namespace UavUsv
             );
             Material cabin = Mat(
                 "Enemy gunmetal cabin",
-                new Color(.22f, .23f, .235f),
+                new Color(.29f, .33f, .35f),
                 .24f,
                 .46f
             );
+            Material roof = Mat("Enemy deep charcoal roof", enemyRoofColor, .22f, .48f);
             Material trim = Mat(
                 "Enemy grey trim",
-                new Color(.34f, .35f, .35f),
+                new Color(.46f, .51f, .53f),
                 .22f,
                 .38f
             );
+            trim.EnableKeyword("_EMISSION");
+            trim.SetColor("_EmissionColor", new Color(.08f, .13f, .15f));
+            Material red = Mat("Enemy warning red", warningRed, .12f, .46f);
+            red.EnableKeyword("_EMISSION");
+            red.SetColor("_EmissionColor", warningRed * .32f);
+            Material wake = Mat("Enemy bow wake", wakeWhite, 0f, .12f);
             Material glass = Mat(
                 "Enemy blue-black windows",
                 new Color(.025f, .12f, .17f),
@@ -655,7 +660,7 @@ namespace UavUsv
             Box("front_windows", root, .4f, 0f, 2.58f, .08f, 3.15f, .66f, glass);
             Box("port_windows", root, -2.15f, 1.9f, 2.58f, 3.8f, .07f, .64f, glass);
             Box("starboard_windows", root, -2.15f, -1.9f, 2.58f, 3.8f, .07f, .64f, glass);
-            Box("bridge_roof", root, -2.25f, 0f, 3.38f, 5.85f, 4.2f, .24f, hull);
+            Box("bridge_roof", root, -2.25f, 0f, 3.38f, 5.85f, 4.2f, .24f, roof);
 
             Box("aft_equipment", root, -5.45f, 0f, 1.75f, 1.35f, 2.6f, .72f, upperHull);
             Box("fore_equipment", root, 2.25f, 0f, 1.55f, 1.1f, 1.7f, .38f, upperHull);
@@ -665,6 +670,26 @@ namespace UavUsv
 
             Box("port_rub_rail", root, -.3f, 2.72f, .92f, 12.8f, .08f, .32f, trim);
             Box("starboard_rub_rail", root, -.3f, -2.72f, .92f, 12.8f, .08f, .32f, trim);
+            Box("port_warning_stripe", root, 3.05f, 2.76f, 1.05f, 5.3f, .055f, .16f, red);
+            Box("starboard_warning_stripe", root, 3.05f, -2.76f, 1.05f, 5.3f, .055f, .16f, red);
+            Box("bow_warning_stripe", root, 7.72f, 0f, 1.02f, .12f, 2.05f, .16f, red);
+
+            // Low-cost waterline separation: two soft, translucent V arms.
+            GameObject portWake = Box("bow_wake_port", root, 7.28f, 1.08f, .16f, 2.7f, .06f, .09f, wake, 0f, 0f, .38f);
+            GameObject starboardWake = Box("bow_wake_starboard", root, 7.28f, -1.08f, .16f, 2.7f, .06f, .09f, wake, 0f, 0f, -.38f);
+            portWake.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            starboardWake.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            GameObject warningLight = SceneFactory.Primitive(
+                "mast_warning_light", PrimitiveType.Sphere, root,
+                LocalEnu(-2.55f, 0f, 6.06f), new Vector3(.18f, .18f, .18f), red);
+            Light beacon = warningLight.AddComponent<Light>();
+            beacon.type = LightType.Point;
+            beacon.color = warningRed;
+            beacon.range = 4.5f;
+            beacon.intensity = .35f;
+            beacon.shadows = LightShadows.None;
+            warningLight.AddComponent<EnemyVesselVisuals>();
             return root;
         }
 
@@ -873,12 +898,6 @@ namespace UavUsv
             var subjects = new List<Transform>();
             subjects.AddRange(usvs);
             subjects.AddRange(uavs);
-            subjects.Add(friendly);
-            subjects.Add(enemy);
-            if (shoreCommandBase)
-                subjects.Add(shoreCommandBase.transform);
-            if (islandUavBase)
-                subjects.Add(islandUavBase);
             chase.SetGroupTargets(subjects.ToArray());
             virtualFleetChaseCamera = chase;
             virtualFleetFriendlyTarget = friendly;

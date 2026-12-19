@@ -130,6 +130,7 @@ namespace UavUsv.PlatformTools
         public int seed;
         public string initialPosesCoordinateFrame;
         public UavUsv.VirtualPose[] initialPoses;
+        public UavUsv.ReturnInfrastructureDefinition returnInfrastructure;
     }
 
     [Serializable]
@@ -170,6 +171,7 @@ namespace UavUsv.PlatformTools
         public UavUsv.VirtualPose[] vehicles;
         public UavUsv.VirtualPose[] targets;
         public VirtualPoseInput[] poses;
+        public UavUsv.ReturnInfrastructureDefinition returnInfrastructure;
     }
 
     [Serializable]

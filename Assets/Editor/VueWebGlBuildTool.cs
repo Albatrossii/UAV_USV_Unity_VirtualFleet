@@ -68,7 +68,7 @@ namespace UavUsv.Editor.Tools
 
             string requestedOutput = Environment.GetEnvironmentVariable("UAV_USV_WEBGL_OUTPUT");
             string outputPath = Path.GetFullPath(string.IsNullOrWhiteSpace(requestedOutput)
-                ? @"F:\UAV_USV_Platform\frontend\public\unity-virtual-fleet"
+                ? @"F:\UAV_USV_Platform1\output\unity-virtual-fleet-new"
                 : requestedOutput);
             string integrationIndexPath = Path.Combine(outputPath, "index.html");
             string integrationIndex = File.Exists(integrationIndexPath)

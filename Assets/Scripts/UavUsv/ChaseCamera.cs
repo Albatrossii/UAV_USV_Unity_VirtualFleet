@@ -1901,7 +1901,7 @@ namespace UavUsv
                 uiScale
             );
             targetLabelStyle = CreateLabelStyle(
-                new Color(.92f, .92f, .95f),
+                new Color(1f, .302f, .353f),
                 uiScale
             );
             cameraHelpStyle = new GUIStyle(GUI.skin.box)
