@@ -44,7 +44,7 @@ namespace UavUsv
 
         private const float BindingRefreshSeconds = 0.75f;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        // Legacy validation only. WebDeviceObserverCamera owns the fleet labels.
         private static void Install()
         {
             if (FindObjectOfType<VirtualFleetDeviceLabelOverlay>())

@@ -539,6 +539,8 @@ namespace UavUsv.PlatformTools
             }
             UavUsv.VirtualFleetDeviceState trackedDevice = GetTrackedDeviceState("UAV-001");
             var framingCamera = Camera.main ? Camera.main.GetComponent<WebDeviceObserverCamera>() : null;
+            if (applyResult.success && message.payload.responseOverview && framingCamera)
+                framingCamera.BeginResponseOverview();
             Emit(new PoseAppliedResponse
             {
                 type = "poseFrameApplied",
